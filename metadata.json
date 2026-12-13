@@ -1,0 +1,6 @@
+{
+  "name": "Bravexo Terminal",
+  "description": "Mobilny terminal paper tradingowy memecoinow z danymi live z Pump.fun, wykresami OHLCV i lokalna baza SQLite.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Bravexo Terminal</string>
+    <string name="nav_trenches">Trenches</string>
+    <string name="nav_database">Database</string>
+    <string name="nav_callouts">Callouts</string>
+    <string name="nav_analyzer">Analyzer</string>
+    <string name="nav_portfolio">Portfolio</string>
+    <string name="nav_profile">Profil</string>
+    <string name="status_live">LIVE</string>
+    <string name="status_paused">PAUSED</string>
+    <string name="status_connecting">CONNECTING</string>
+    <string name="wallet_top_up">Top Up +10 SOL</string>
+    <string name="wallet_reset">Reset Portfela</string>
+    <string name="action_chart">Chart</string>
+    <string name="action_quick_buy">Quick Buy</string>
+    <string name="action_buy">Buy</string>
+    <string name="action_sell">Sell</string>
+    <string name="action_callout">Callout</string>
+    <string name="action_sync_deep">Sync Deep Index</string>
+    <string name="action_share">Udostepnij</string>
+    <string name="action_save_png">Eksportuj PNG</string>
+    <string name="action_replay_clip">Clip</string>
+</resources>
