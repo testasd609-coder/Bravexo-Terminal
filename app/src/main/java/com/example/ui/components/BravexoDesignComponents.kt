@@ -10,16 +10,28 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,7 +42,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -44,10 +58,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.data.remote.IpfsImageResolver
+import com.example.domain.model.DisplayCurrency
+import com.example.domain.model.LaunchpadFilter
+import com.example.ui.theme.BravexoAuroraViolet
 import com.example.ui.theme.BravexoBgDeep
 import com.example.ui.theme.BravexoBgSurface
+import com.example.ui.theme.BravexoBrandBlue
+import com.example.ui.theme.BravexoBrandTeal
 import com.example.ui.theme.BravexoBuyGreen
 import com.example.ui.theme.BravexoCobalt
 import com.example.ui.theme.BravexoGlassBorder
@@ -56,10 +76,15 @@ import com.example.ui.theme.BravexoGlassFill
 import com.example.ui.theme.BravexoIceLight
 import com.example.ui.theme.BravexoIcePrimary
 import com.example.ui.theme.BravexoMidnight
+import com.example.ui.theme.BravexoMist
+import com.example.ui.theme.BravexoNeonCyan
 import com.example.ui.theme.BravexoSapphire
+import com.example.ui.theme.BravexoSellRose
 import com.example.ui.theme.BravexoTextPrimary
 import com.example.ui.theme.BravexoWarnAmber
+import com.example.ui.theme.MonoMetricSmall
 import com.example.ui.theme.SpaceGroteskFamily
+import com.example.ui.theme.launchpadAccentColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -69,131 +94,263 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Full-screen Bravexo dark-blue background (#030712 -> #050a18) with a subtle luminous top light wave.
+ * Hardware-accelerated Cosmic Cyber-Glass backdrop:
+ * - Deep obsidian-navy base with subtle cyber horizon grid (cached via drawWithCache -> zero scroll jank)
+ * - Dual sapphire-teal-violet aurora bloom
+ * - Smooth isolated luminous plasma light wave ribbon across the top header zone
  */
 @Composable
 fun BravexoAtmosphericBackground(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val infinite = rememberInfiniteTransition(label = "bravexo_wave")
-    val wavePhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wave_phase"
-    )
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(BravexoBgDeep, BravexoBgSurface, BravexoBgDeep)
-                )
-            )
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-
-            // Soft sapphire-cyan top aura
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        BravexoCobalt.copy(alpha = 0.24f),
-                        BravexoIcePrimary.copy(alpha = 0.08f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.5f, h * 0.04f),
-                    radius = w * 0.85f
-                ),
-                radius = w * 0.85f,
-                center = Offset(w * 0.5f, h * 0.04f)
-            )
-
-            // Subtle flowing light-wave ribbon across the top header region
-            val wavePath = Path()
-            val baseY = h * 0.12f
-            val amp = 26f
-            wavePath.moveTo(0f, 0f)
-            wavePath.lineTo(0f, baseY)
-            val steps = 40
-            for (i in 0..steps) {
-                val frac = i / steps.toFloat()
-                val x = w * frac
-                val y = baseY +
-                    sin(frac * 2.2f * PI.toFloat() + wavePhase) * amp +
-                    cos(frac * 4.0f * PI.toFloat() - wavePhase * 0.6f) * (amp * 0.35f)
-                wavePath.lineTo(x, y)
-            }
-            wavePath.lineTo(w, 0f)
-            wavePath.close()
-
-            drawPath(
-                path = wavePath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        BravexoIcePrimary.copy(alpha = 0.11f),
-                        BravexoSapphire.copy(alpha = 0.08f),
-                        Color.Transparent
-                    ),
-                    startY = 0f,
-                    endY = baseY + amp * 2.2f
-                )
-            )
-
-            // Thin luminous wave crest stroke
-            val crest = Path()
-            for (i in 0..steps) {
-                val frac = i / steps.toFloat()
-                val x = w * frac
-                val y = baseY +
-                    sin(frac * 2.2f * PI.toFloat() + wavePhase) * amp +
-                    cos(frac * 4.0f * PI.toFloat() - wavePhase * 0.6f) * (amp * 0.35f)
-                if (i == 0) crest.moveTo(x, y) else crest.lineTo(x, y)
-            }
-            drawPath(
-                path = crest,
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        BravexoIceLight.copy(alpha = 0.25f),
-                        BravexoIcePrimary.copy(alpha = 0.35f),
-                        Color.Transparent
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val baseBrush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to BravexoBgDeep,
+                        0.38f to BravexoBgSurface,
+                        0.75f to Color(0xFF040918),
+                        1.0f to BravexoBgDeep
                     )
-                ),
-                style = Stroke(width = 2.2f, cap = StrokeCap.Round)
-            )
-        }
+                )
+                val topLeftAura = Brush.radialGradient(
+                    colors = listOf(
+                        BravexoCobalt.copy(alpha = 0.28f),
+                        BravexoBrandBlue.copy(alpha = 0.12f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.22f, h * 0.06f),
+                    radius = w * 0.90f
+                )
+                val topRightTealAura = Brush.radialGradient(
+                    colors = listOf(
+                        BravexoBrandTeal.copy(alpha = 0.16f),
+                        BravexoAuroraViolet.copy(alpha = 0.08f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.85f, h * 0.16f),
+                    radius = w * 0.75f
+                )
+                val bottomVioletAura = Brush.radialGradient(
+                    colors = listOf(
+                        BravexoAuroraViolet.copy(alpha = 0.12f),
+                        BravexoCobalt.copy(alpha = 0.08f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.50f, h * 0.94f),
+                    radius = w * 0.82f
+                )
+
+                onDrawBehind {
+                    drawRect(brush = baseBrush)
+                    drawRect(brush = topLeftAura)
+                    drawRect(brush = topRightTealAura)
+                    drawRect(brush = bottomVioletAura)
+
+                    // Subtle cyber telemetry grid in the upper atmosphere
+                    val gridColor = BravexoBrandBlue.copy(alpha = 0.045f)
+                    val step = 72f
+                    var x = 0f
+                    while (x <= w) {
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(x, 0f),
+                            end = Offset(x, h * 0.42f),
+                            strokeWidth = 1f
+                        )
+                        x += step
+                    }
+                    var y = 0f
+                    while (y <= h * 0.42f) {
+                        val fade = (1f - (y / (h * 0.42f))).coerceIn(0f, 1f)
+                        drawLine(
+                            color = BravexoBrandTeal.copy(alpha = 0.045f * fade),
+                            start = Offset(0f, y),
+                            end = Offset(w, y),
+                            strokeWidth = 1f
+                        )
+                        y += step
+                    }
+                }
+            }
+    ) {
+        // Isolated top aurora wave so its animation NEVER recomposes screen children
+        AuroraTopWaveRibbon(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(185.dp)
+                .align(Alignment.TopCenter)
+        )
         content()
     }
 }
 
+@Composable
+private fun AuroraTopWaveRibbon(modifier: Modifier = Modifier) {
+    val infinite = rememberInfiniteTransition(label = "bravexo_aurora_wave")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "aurora_phase"
+    )
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val baseY = h * 0.62f
+        val amp = 18f
+        val steps = 32
+
+        val wavePath = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(0f, baseY)
+            for (i in 0..steps) {
+                val frac = i / steps.toFloat()
+                val x = w * frac
+                val y = baseY +
+                    sin(frac * 2.2f * PI.toFloat() + phase) * amp +
+                    cos(frac * 3.8f * PI.toFloat() - phase * 0.65f) * (amp * 0.35f)
+                lineTo(x, y)
+            }
+            lineTo(w, 0f)
+            close()
+        }
+
+        drawPath(
+            path = wavePath,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    BravexoBrandBlue.copy(alpha = 0.14f),
+                    BravexoBrandTeal.copy(alpha = 0.08f),
+                    Color.Transparent
+                ),
+                startY = 0f,
+                endY = h
+            )
+        )
+
+        val crest = Path().apply {
+            for (i in 0..steps) {
+                val frac = i / steps.toFloat()
+                val x = w * frac
+                val y = baseY +
+                    sin(frac * 2.2f * PI.toFloat() + phase) * amp +
+                    cos(frac * 3.8f * PI.toFloat() - phase * 0.65f) * (amp * 0.35f)
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+        }
+        drawPath(
+            path = crest,
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    BravexoBrandBlue.copy(alpha = 0.38f),
+                    BravexoBrandTeal.copy(alpha = 0.52f),
+                    BravexoAuroraViolet.copy(alpha = 0.30f),
+                    Color.Transparent
+                )
+            ),
+            style = Stroke(width = 2.4f, cap = StrokeCap.Round)
+        )
+    }
+}
+
 /**
- * Glassmorphism card with translucent dark-blue fill and crisp 1dp icy-blue border.
+ * Upgraded Glassmorphism Card with top specular sheen & crisp 1dp border.
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 18.dp,
     borderColor: Color = BravexoGlassBorder,
     fillColor: Color = BravexoGlassFill,
     contentPadding: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val shape = RoundedCornerShape(cornerRadius)
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(cornerRadius),
+        shape = shape,
         color = fillColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    borderColor.copy(alpha = (borderColor.alpha * 1.45f).coerceAtMost(0.95f)),
+                    borderColor.copy(alpha = (borderColor.alpha * 0.65f).coerceAtLeast(0.14f)),
+                    BravexoBrandTeal.copy(alpha = 0.22f)
+                )
+            )
+        ),
         tonalElevation = 0.dp
     ) {
         Column(
-            modifier = Modifier.padding(contentPadding),
+            modifier = Modifier
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            BravexoIceLight.copy(alpha = 0.055f),
+                            Color.Transparent,
+                            BravexoBgDeep.copy(alpha = 0.16f)
+                        )
+                    )
+                )
+                .padding(contentPadding),
+            content = content
+        )
+    }
+}
+
+/**
+ * High-impact Hero Neon Glass Card with vibrant prism rim and internal atmospheric glow.
+ */
+@Composable
+fun NeonGlassCard(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 20.dp,
+    accentStart: Color = BravexoBrandBlue,
+    accentEnd: Color = BravexoBrandTeal,
+    contentPadding: Dp = 14.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = Color(0xD80A152C),
+        border = BorderStroke(
+            width = 1.2.dp,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    accentStart.copy(alpha = 0.85f),
+                    accentEnd.copy(alpha = 0.72f),
+                    BravexoAuroraViolet.copy(alpha = 0.45f)
+                )
+            )
+        ),
+        tonalElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            accentStart.copy(alpha = 0.16f),
+                            Color(0x00071226),
+                            accentEnd.copy(alpha = 0.10f)
+                        )
+                    )
+                )
+                .padding(contentPadding),
             content = content
         )
     }
@@ -202,14 +359,14 @@ fun GlassCard(
 /**
  * Official bravexo.pl logo (exact 32x32 split X-arms, ascending cyan-teal gradient slash,
  * and luminous apex spark orb at (26,6)) with smooth dark-blue glassmorphism aura and
- * gentle animated orbital motion. Used in TopBar, Profile showcase, and Trade Clip watermark.
+ * gentle animated orbital motion.
  */
 @Composable
 fun BravexoMorphingLogo(
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
     speedMultiplier: Float = 1f,
-    accentColor: Color = BravexoIcePrimary,
+    accentColor: Color = BravexoBrandTeal,
     glowIntensity: Float = 1f
 ) {
     val infinite = rememberInfiniteTransition(label = "bravexo_official_logo")
@@ -228,17 +385,13 @@ fun BravexoMorphingLogo(
     )
     val sparkPulse by infinite.animateFloat(
         initialValue = 0.85f,
-        targetValue = 1.20f,
+        targetValue = 1.22f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = pulseDuration, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "spark_pulse"
     )
-
-    val brandBlue = Color(0xFF63AAEC)
-    val brandTeal = Color(0xFF6FD4D5)
-    val natureMist = Color(0xFFB2D9DF)
 
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
@@ -253,25 +406,23 @@ fun BravexoMorphingLogo(
             y = cy + (vy - 16f) * scale * 0.84f
         )
 
-        // Subtle dark-blue neon radial aura behind the official emblem
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    accentColor.copy(alpha = (0.30f * glowIntensity).coerceIn(0f, 0.7f)),
-                    BravexoCobalt.copy(alpha = (0.16f * glowIntensity).coerceIn(0f, 0.45f)),
+                    accentColor.copy(alpha = (0.34f * glowIntensity).coerceIn(0f, 0.72f)),
+                    BravexoCobalt.copy(alpha = (0.18f * glowIntensity).coerceIn(0f, 0.45f)),
                     Color.Transparent
                 ),
                 center = Offset(cx, cy),
-                radius = minDim * 0.52f
+                radius = minDim * 0.54f
             ),
-            radius = minDim * 0.52f,
+            radius = minDim * 0.54f,
             center = Offset(cx, cy)
         )
 
         rotate(degrees = angle, pivot = Offset(cx, cy)) {
             val s = scale * 0.84f
 
-            // 1. Official bravexo.pl split diagonal arms: (6,6)->(11.4,11.4) and (20.6,20.6)->(26,26)
             drawLine(
                 color = BravexoTextPrimary,
                 start = pt(6f, 6f),
@@ -287,14 +438,13 @@ fun BravexoMorphingLogo(
                 cap = StrokeCap.Round
             )
 
-            // 2. Official bravexo.pl sweeping ascending gradient slash: (6,26)->(26,6)
             drawLine(
                 brush = Brush.linearGradient(
                     colorStops = arrayOf(
-                        0.00f to brandBlue,
-                        0.48f to brandTeal,
-                        0.82f to natureMist,
-                        1.00f to brandTeal
+                        0.00f to BravexoBrandBlue,
+                        0.48f to BravexoBrandTeal,
+                        0.82f to BravexoMist,
+                        1.00f to BravexoBrandTeal
                     ),
                     start = pt(5f, 27f),
                     end = pt(27f, 5f)
@@ -305,16 +455,15 @@ fun BravexoMorphingLogo(
                 cap = StrokeCap.Round
             )
 
-            // 3. Official bravexo.pl luminous apex spark orb at (26,6)
             val apex = pt(26f, 6f)
             val haloRadius = 3.8f * s * sparkPulse
             drawCircle(
-                color = brandTeal.copy(alpha = (0.26f * glowIntensity).coerceIn(0.1f, 0.6f)),
+                color = BravexoBrandTeal.copy(alpha = (0.28f * glowIntensity).coerceIn(0.1f, 0.65f)),
                 radius = haloRadius,
                 center = apex
             )
             drawCircle(
-                color = natureMist.copy(alpha = 0.50f),
+                color = BravexoMist.copy(alpha = 0.55f),
                 radius = haloRadius,
                 center = apex,
                 style = Stroke(width = 0.55f * s)
@@ -322,9 +471,9 @@ fun BravexoMorphingLogo(
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.00f to Color.White.copy(alpha = 0.96f),
-                        0.46f to brandTeal.copy(alpha = 0.96f),
-                        1.00f to brandBlue.copy(alpha = 0.92f)
+                        0.00f to Color.White.copy(alpha = 0.98f),
+                        0.46f to BravexoBrandTeal.copy(alpha = 0.96f),
+                        1.00f to BravexoBrandBlue.copy(alpha = 0.92f)
                     ),
                     center = pt(25.4f, 5.3f),
                     radius = 2.6f * s
@@ -333,7 +482,7 @@ fun BravexoMorphingLogo(
                 center = apex
             )
             drawCircle(
-                color = Color.White.copy(alpha = 0.92f),
+                color = Color.White.copy(alpha = 0.95f),
                 radius = 0.65f * s,
                 center = pt(25.35f, 5.35f)
             )
@@ -342,8 +491,7 @@ fun BravexoMorphingLogo(
 }
 
 /**
- * Loads real Pump.fun token avatars with ordered IPFS/CDN gateway fallbacks
- * and a crisp geometric monogram fallback if image is still resolving.
+ * Ultra-smooth Coil token avatar with explicit size(128) downsampling and memory/disk caching.
  */
 @Composable
 fun TokenAvatar(
@@ -357,6 +505,17 @@ fun TokenAvatar(
     val activeUrl = candidates.getOrNull(candidateIdx)
     val context = LocalContext.current
 
+    val request = remember(activeUrl) {
+        if (activeUrl.isNullOrBlank()) null
+        else ImageRequest.Builder(context)
+            .data(activeUrl)
+            .size(128)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .crossfade(false)
+            .build()
+    }
+
     Box(
         modifier = modifier
             .size(size)
@@ -369,12 +528,9 @@ fun TokenAvatar(
             .border(1.dp, BravexoGlassBorderBright, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        if (!activeUrl.isNullOrBlank()) {
+        if (request != null) {
             SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(activeUrl)
-                    .crossfade(true)
-                    .build(),
+                model = request,
                 contentDescription = "Avatar $symbol",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -383,15 +539,186 @@ fun TokenAvatar(
                         candidateIdx++
                     }
                 },
-                loading = {
-                    TokenMonogramFallback(symbol = symbol, size = size)
-                },
-                error = {
-                    TokenMonogramFallback(symbol = symbol, size = size)
-                }
+                loading = { TokenMonogramFallback(symbol = symbol, size = size) },
+                error = { TokenMonogramFallback(symbol = symbol, size = size) }
             )
         } else {
             TokenMonogramFallback(symbol = symbol, size = size)
+        }
+    }
+}
+
+/**
+ * Axiom/Pump.fun-inspired Circular Progress Ring Token Avatar with launchpad glow ring!
+ */
+@Composable
+fun CircularCurveTokenAvatar(
+    imageUri: String,
+    symbol: String,
+    launchpad: String,
+    progressPercent: Double,
+    isMigrated: Boolean,
+    size: Dp = 52.dp,
+    modifier: Modifier = Modifier
+) {
+    val lpColor = launchpadAccentColor(launchpad)
+    val sweepAngle = if (isMigrated) 360f else (progressPercent.coerceIn(2.0, 100.0) * 3.6).toFloat()
+    val ringColor = when {
+        isMigrated -> BravexoBuyGreen
+        progressPercent >= 65.0 -> BravexoWarnAmber
+        else -> lpColor
+    }
+
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 2.6.dp.toPx()
+            val inset = strokePx / 2f
+            val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
+
+            // Track
+            drawArc(
+                color = BravexoMidnight,
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+            // Soft outer neon halo
+            drawArc(
+                color = ringColor.copy(alpha = 0.28f),
+                startAngle = -90f,
+                sweepAngle = sweepAngle,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokePx * 2.1f, cap = StrokeCap.Round)
+            )
+            // Crisp active progress arc
+            drawArc(
+                brush = Brush.sweepGradient(
+                    colors = listOf(ringColor, BravexoBrandTeal, ringColor)
+                ),
+                startAngle = -90f,
+                sweepAngle = sweepAngle,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+        }
+
+        TokenAvatar(
+            imageUri = imageUri,
+            symbol = symbol,
+            size = size - 8.dp
+        )
+
+        // Bottom-right launchpad indicator dot
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(13.dp)
+                .clip(CircleShape)
+                .background(BravexoBgDeep)
+                .border(1.2.dp, lpColor, CircleShape)
+                .padding(2.5.dp)
+                .clip(CircleShape)
+                .background(lpColor)
+        )
+    }
+}
+
+@Composable
+fun LaunchpadBadge(
+    launchpadKey: String,
+    modifier: Modifier = Modifier
+) {
+    val lp = LaunchpadFilter.fromKey(launchpadKey)
+    val accent = launchpadAccentColor(lp.key)
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(accent.copy(alpha = 0.16f))
+            .border(0.8.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = lp.shortTag,
+            style = MonoMetricSmall,
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent
+        )
+    }
+}
+
+@Composable
+fun SocialAndAuditStrip(
+    twitter: String,
+    website: String,
+    telegram: String,
+    mintAuthDisabled: Boolean,
+    freezeAuthDisabled: Boolean,
+    isVerified: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isVerified) {
+            Icon(
+                imageVector = Icons.Rounded.Verified,
+                contentDescription = "Zweryfikowany",
+                tint = BravexoNeonCyan,
+                modifier = Modifier.size(13.dp)
+            )
+        }
+        if (mintAuthDisabled && freezeAuthDisabled) {
+            Icon(
+                imageVector = Icons.Rounded.Shield,
+                contentDescription = "Bezpieczny kontrakt (No Mint / No Freeze)",
+                tint = BravexoBuyGreen,
+                modifier = Modifier.size(13.dp)
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = "Aktywne uprawnienia Mint/Freeze",
+                tint = BravexoSellRose,
+                modifier = Modifier.size(13.dp)
+            )
+        }
+        if (twitter.isNotBlank()) {
+            Icon(
+                imageVector = Icons.Rounded.AlternateEmail,
+                contentDescription = "Posiada X / Twitter",
+                tint = BravexoIceLight,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+        if (website.isNotBlank()) {
+            Icon(
+                imageVector = Icons.Rounded.Language,
+                contentDescription = "Posiada strone www",
+                tint = BravexoBrandTeal,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+        if (telegram.isNotBlank()) {
+            Icon(
+                imageVector = Icons.Rounded.Send,
+                contentDescription = "Posiada Telegram",
+                tint = BravexoBrandBlue,
+                modifier = Modifier.size(12.dp)
+            )
         }
     }
 }
@@ -400,9 +727,9 @@ fun TokenAvatar(
 private fun TokenMonogramFallback(symbol: String, size: Dp) {
     val clean = symbol.trim().uppercase().take(3).ifBlank { "SOL" }
     val fontSize = when {
-        size >= 48.dp -> 15.sp
-        size >= 36.dp -> 12.sp
-        else -> 10.sp
+        size >= 48.dp -> 14.sp
+        size >= 36.dp -> 11.sp
+        else -> 9.sp
     }
     Text(
         text = clean,
@@ -425,9 +752,9 @@ fun BondingCurveProgressBar(
 ) {
     val clamped = if (isMigrated) 1f else (progressPercent / 100.0).toFloat().coerceIn(0f, 1f)
     val barBrush = when {
-        isMigrated -> Brush.horizontalGradient(listOf(BravexoBuyGreen, BravexoIcePrimary))
+        isMigrated -> Brush.horizontalGradient(listOf(BravexoBuyGreen, BravexoBrandTeal, BravexoIcePrimary))
         progressPercent >= 65.0 -> Brush.horizontalGradient(listOf(BravexoWarnAmber, BravexoBuyGreen))
-        else -> Brush.horizontalGradient(listOf(BravexoCobalt, BravexoIcePrimary))
+        else -> Brush.horizontalGradient(listOf(BravexoCobalt, BravexoBrandBlue, BravexoBrandTeal))
     }
 
     Box(
@@ -449,6 +776,13 @@ fun BondingCurveProgressBar(
 }
 
 object BravexoFormat {
+    private val fullDateFmt = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd.MM HH:mm:ss", Locale.US)
+    }
+    private val shortTimeFmt = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+    }
+
     fun formatUsdCompact(value: Double): String {
         val sign = if (value < 0) "-" else ""
         val v = abs(value)
@@ -461,8 +795,66 @@ object BravexoFormat {
         }
     }
 
+    fun formatCountCompact(value: Int): String = when {
+        value >= 1_000_000 -> "${String.format(Locale.US, "%.1f", value / 1_000_000.0)}M"
+        value >= 1_000 -> "${String.format(Locale.US, "%.1f", value / 1_000.0)}K"
+        else -> "$value"
+    }
+
     fun formatSol(value: Double, decimals: Int = 3): String {
         return "${String.format(Locale.US, "%.${decimals}f", value)} SOL"
+    }
+
+    fun formatUsdc(value: Double, decimals: Int = 2): String {
+        return "$${String.format(Locale.US, "%.${decimals}f", value)} USDC"
+    }
+
+    fun formatCurrencyAmount(
+        solValue: Double,
+        solPriceUsd: Double,
+        currency: DisplayCurrency,
+        solDecimals: Int = 3
+    ): String {
+        return when (currency) {
+            DisplayCurrency.SOL -> formatSol(solValue, solDecimals)
+            DisplayCurrency.USD -> formatUsdCompact(solValue * solPriceUsd)
+        }
+    }
+
+    fun formatSecondaryCurrencyAmount(
+        solValue: Double,
+        solPriceUsd: Double,
+        currency: DisplayCurrency,
+        solDecimals: Int = 3
+    ): String {
+        return when (currency) {
+            DisplayCurrency.SOL -> formatUsdCompact(solValue * solPriceUsd)
+            DisplayCurrency.USD -> formatSol(solValue, solDecimals)
+        }
+    }
+
+    fun formatSignedCurrencyAmount(
+        solValue: Double,
+        solPriceUsd: Double,
+        currency: DisplayCurrency,
+        solDecimals: Int = 3
+    ): String {
+        return when (currency) {
+            DisplayCurrency.SOL -> formatSignedSol(solValue, solDecimals)
+            DisplayCurrency.USD -> formatSignedUsd(solValue * solPriceUsd)
+        }
+    }
+
+    fun formatSignedSecondaryCurrencyAmount(
+        solValue: Double,
+        solPriceUsd: Double,
+        currency: DisplayCurrency,
+        solDecimals: Int = 3
+    ): String {
+        return when (currency) {
+            DisplayCurrency.SOL -> formatSignedUsd(solValue * solPriceUsd)
+            DisplayCurrency.USD -> formatSignedSol(solValue, solDecimals)
+        }
     }
 
     fun formatSignedSol(value: Double, decimals: Int = 3): String {
@@ -512,13 +904,11 @@ object BravexoFormat {
     }
 
     fun formatTimestamp(millis: Long): String {
-        val sdf = SimpleDateFormat("dd.MM HH:mm:ss", Locale.US)
-        return sdf.format(Date(millis))
+        return fullDateFmt.get()?.format(Date(millis)) ?: ""
     }
 
     fun formatShortTime(millis: Long): String {
-        val sdf = SimpleDateFormat("HH:mm:ss", Locale.US)
-        return sdf.format(Date(millis))
+        return shortTimeFmt.get()?.format(Date(millis)) ?: ""
     }
 
     fun shortenAddress(address: String): String {

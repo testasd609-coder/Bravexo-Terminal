@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CandlestickChart
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.AlertDialog
@@ -48,6 +50,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,9 +64,14 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.CalloutEntity
 import com.example.data.local.entity.TokenEntity
 import com.example.ui.components.BravexoFormat
+import com.example.ui.components.CircularCurveTokenAvatar
 import com.example.ui.components.GlassCard
-import com.example.ui.components.TokenAvatar
+import com.example.ui.components.LaunchpadBadge
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.theme.BravexoAuroraViolet
 import com.example.ui.theme.BravexoBgDeep
+import com.example.ui.theme.BravexoBrandBlue
+import com.example.ui.theme.BravexoBrandTeal
 import com.example.ui.theme.BravexoBuyGreen
 import com.example.ui.theme.BravexoBuyGreenDim
 import com.example.ui.theme.BravexoGlassBorder
@@ -111,7 +124,6 @@ fun CalloutsScreen(
         else callouts.filter { it.category == selectedFilter }
     }
 
-    // Performance metrics across all callouts
     val multipliers = remember(callouts, tokensByMint) {
         callouts.map { c ->
             val liveMc = tokensByMint[c.mint]?.marketCapUsd?.takeIf { it > 0.0 } ?: c.liveMcapUsd
@@ -136,71 +148,144 @@ fun CalloutsScreen(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Header + Add Manual Callout
-        item(key = "callout_header") {
-            Row(
+        // Signal Radar Hero Card with Circular Hit-Rate Gauge
+        item(key = "callout_hero", contentType = "hero") {
+            NeonGlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                accentStart = BravexoAuroraViolet,
+                accentEnd = BravexoBrandTeal
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Skaner Calloutow",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = BravexoTextPrimary
-                    )
-                    Text(
-                        text = "Sygnaly on-chain + wlasny dziennik tez",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = BravexoTextSecondary
-                    )
-                }
-                Button(
-                    onClick = { showAddDialog = true },
-                    modifier = Modifier.testTag("add_callout_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = BravexoIcePrimary,
-                        contentColor = BravexoBgDeep
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Callout", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Brush.linearGradient(listOf(BravexoAuroraViolet, BravexoBrandTeal))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Campaign,
+                                contentDescription = null,
+                                tint = BravexoBgDeep,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Alpha Signal Radar",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = BravexoTextPrimary
+                            )
+                            Text(
+                                text = "Auto-skaner on-chain + dziennik tez",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontSize = 11.sp,
+                                color = BravexoTextSecondary
+                            )
+                        }
+                    }
 
-        // KPI Row: 2x+ Hit Rate, Avg Multiplier, Top Performer
-        item(key = "callout_kpis") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CalloutKpiCard(
-                    label = "2x+ Hit Rate",
-                    value = "${String.format(Locale.US, "%.0f", hitRate2x)}%",
-                    accent = BravexoBuyGreen,
-                    modifier = Modifier.weight(1f)
-                )
-                CalloutKpiCard(
-                    label = "Sr. Peak ATH",
-                    value = "${String.format(Locale.US, "%.2f", avgMultiplier)}x",
-                    accent = BravexoIceLight,
-                    modifier = Modifier.weight(1f)
-                )
-                CalloutKpiCard(
-                    label = "Top Performer",
-                    value = topPerformer?.let { "${it.first.symbol} ${String.format(Locale.US, "%.1f", it.second)}x" } ?: "-",
-                    accent = BravexoWarnAmber,
-                    modifier = Modifier.weight(1f)
-                )
+                    Button(
+                        onClick = { showAddDialog = true },
+                        modifier = Modifier.testTag("add_callout_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BravexoBrandTeal,
+                            contentColor = BravexoBgDeep
+                        ),
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Callout", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Circular 2x+ Hit Rate Gauge
+                    Box(
+                        modifier = Modifier.size(64.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val strokePx = 5.5.dp.toPx()
+                            val inset = strokePx / 2f
+                            val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                            drawArc(
+                                color = BravexoMidnight,
+                                startAngle = -90f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = arcSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                brush = Brush.sweepGradient(listOf(BravexoBuyGreen, BravexoBrandTeal, BravexoBuyGreen)),
+                                startAngle = -90f,
+                                sweepAngle = (hitRate2x.coerceIn(0.0, 100.0) * 3.6).toFloat().coerceAtLeast(10f),
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = arcSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "${String.format(Locale.US, "%.0f", hitRate2x)}%",
+                                style = MonoMetricMedium,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = BravexoBuyGreen
+                            )
+                            Text(
+                                text = "2x HIT",
+                                style = MonoMetricSmall,
+                                fontSize = 7.5.sp,
+                                color = BravexoTextMuted
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        CalloutKpiCard(
+                            label = "Sr. Peak ATH",
+                            value = "${String.format(Locale.US, "%.2f", avgMultiplier)}x",
+                            accent = BravexoBrandTeal,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CalloutKpiCard(
+                            label = "Top Performer",
+                            value = topPerformer?.let { "${it.first.symbol} ${String.format(Locale.US, "%.1f", it.second)}x" } ?: "-",
+                            accent = BravexoWarnAmber,
+                            modifier = Modifier.weight(1.25f)
+                        )
+                    }
+                }
             }
         }
 
         // Category Filter Pills
-        item(key = "callout_filters") {
+        item(key = "callout_filters", contentType = "filters") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -211,6 +296,7 @@ fun CalloutsScreen(
                     FilterPillChip(
                         label = label,
                         selected = selectedFilter == key,
+                        accent = BravexoBrandTeal,
                         onClick = { selectedFilter = key }
                     )
                 }
@@ -218,7 +304,7 @@ fun CalloutsScreen(
         }
 
         if (filteredCallouts.isEmpty()) {
-            item(key = "callouts_empty") {
+            item(key = "callouts_empty", contentType = "empty") {
                 GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 22.dp) {
                     Text(
                         text = "Brak sygnalow w tej kategorii",
@@ -227,14 +313,18 @@ fun CalloutsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Skaner automatycznie zapisuje realne ruchy on-chain (Graduation, Breakout, Fresh Runner, Migrated). Mozesz tez dodac wlasny callout z notatka.",
+                        text = "Skaner automatycznie zapisuje realne ruchy on-chain (Graduation, Breakout, Fresh Runner, Migrated). Mozesz tez dodac wlasny callout z teza.",
                         style = MaterialTheme.typography.bodySmall,
                         color = BravexoTextSecondary
                     )
                 }
             }
         } else {
-            items(items = filteredCallouts, key = { it.id }) { callout ->
+            items(
+                items = filteredCallouts,
+                key = { it.id },
+                contentType = { "callout_card" }
+            ) { callout ->
                 val liveToken = tokensByMint[callout.mint]
                 CalloutCard(
                     callout = callout,
@@ -273,14 +363,20 @@ fun CalloutsScreen(
 private fun CalloutKpiCard(
     label: String,
     value: String,
-    accent: androidx.compose.ui.graphics.Color,
+    accent: Color,
     modifier: Modifier = Modifier
 ) {
-    GlassCard(modifier = modifier, cornerRadius = 14.dp, contentPadding = 10.dp) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(13.dp))
+            .background(Color(0x9E061024))
+            .border(0.8.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(13.dp))
+            .padding(horizontal = 10.dp, vertical = 9.dp)
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            fontSize = 10.sp,
+            fontSize = 9.5.sp,
             color = BravexoTextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -289,7 +385,8 @@ private fun CalloutKpiCard(
         Text(
             text = value,
             style = MonoMetricMedium,
-            fontSize = 14.sp,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.ExtraBold,
             color = accent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -314,50 +411,57 @@ private fun CalloutCard(
     val badgeColor = when (callout.category) {
         "MIGRATED" -> BravexoBuyGreen
         "GRADUATION" -> BravexoWarnAmber
-        "BREAKOUT" -> BravexoIcePrimary
-        "FRESH_RUNNER" -> BravexoIceLight
-        else -> BravexoIceLight
+        "BREAKOUT" -> BravexoBrandBlue
+        "FRESH_RUNNER" -> BravexoBrandTeal
+        else -> BravexoAuroraViolet
     }
 
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpenChart),
-        cornerRadius = 16.dp,
-        borderColor = if (peakMult >= 2.0) BravexoBuyGreen.copy(alpha = 0.42f) else BravexoGlassBorder,
+        cornerRadius = 17.dp,
+        borderColor = if (peakMult >= 2.0) BravexoBuyGreen.copy(alpha = 0.48f) else badgeColor.copy(alpha = 0.35f),
         contentPadding = 12.dp
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TokenAvatar(
+            CircularCurveTokenAvatar(
                 imageUri = liveToken?.imageUri?.ifBlank { callout.imageUri } ?: callout.imageUri,
                 symbol = callout.symbol,
-                size = 40.dp
+                launchpad = liveToken?.launchpad ?: "pump.fun",
+                progressPercent = liveToken?.bondingCurveProgress ?: 100.0,
+                isMigrated = liveToken?.isMigrated ?: (callout.category == "MIGRATED"),
+                size = 46.dp
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = callout.symbol,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = BravexoTextPrimary
                     )
+                    if (liveToken != null) {
+                        LaunchpadBadge(launchpadKey = liveToken.launchpad)
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(badgeColor.copy(alpha = 0.16f))
-                            .border(0.6.dp, badgeColor.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .border(0.6.dp, badgeColor.copy(alpha = 0.48f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
                     ) {
                         Text(
                             text = callout.category.replace('_', ' '),
                             style = MonoMetricSmall,
-                            fontSize = 9.sp,
+                            fontSize = 8.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = badgeColor
                         )
@@ -366,24 +470,24 @@ private fun CalloutCard(
                 Text(
                     text = BravexoFormat.formatTimestamp(callout.createdAtMillis),
                     style = MonoMetricSmall,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     color = BravexoTextMuted
                 )
             }
 
-            // Peak ATH Multiplier Pill
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = if (peakMult >= 2.0) BravexoBuyGreenDim else BravexoWarnAmberDim,
                 border = BorderStroke(
-                    0.8.dp,
-                    if (peakMult >= 2.0) BravexoBuyGreen.copy(alpha = 0.45f) else BravexoWarnAmber.copy(alpha = 0.4f)
+                    0.9.dp,
+                    if (peakMult >= 2.0) BravexoBuyGreen.copy(alpha = 0.55f) else BravexoWarnAmber.copy(alpha = 0.45f)
                 )
             ) {
                 Text(
                     text = "ATH ${String.format(Locale.US, "%.2f", peakMult)}x",
                     style = MonoMetricMedium,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     color = if (peakMult >= 2.0) BravexoBuyGreen else BravexoWarnAmber,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
@@ -402,7 +506,7 @@ private fun CalloutCard(
         }
 
         if (callout.note.isNotBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(7.dp))
             Text(
                 text = callout.note,
                 style = MaterialTheme.typography.bodySmall,
@@ -412,14 +516,14 @@ private fun CalloutCard(
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(9.dp))
 
-        // Call MC -> Live MC -> Peak ATH
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(BravexoMidnight)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color(0x9E050D1E))
+                .border(0.6.dp, BravexoGlassBorder.copy(alpha = 0.45f), RoundedCornerShape(11.dp))
                 .padding(horizontal = 10.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -429,10 +533,10 @@ private fun CalloutCard(
                 "${BravexoFormat.formatUsdCompact(liveMc)} (${String.format(Locale.US, "%.2f", liveMult)}x)",
                 if (liveMult >= 1.0) BravexoBuyGreen else BravexoSellRose
             )
-            CalloutMetricCol("Peak MC", BravexoFormat.formatUsdCompact(peakMc), BravexoIceLight)
+            CalloutMetricCol("Peak MC", BravexoFormat.formatUsdCompact(peakMc), BravexoBrandTeal)
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(9.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -451,28 +555,30 @@ private fun CalloutCard(
                 Spacer(modifier = Modifier.width(5.dp))
                 Text("Chart", color = BravexoIceLight, fontSize = 12.sp)
             }
-            Button(
-                onClick = onQuickBuy,
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = BravexoBuyGreen, contentColor = BravexoBgDeep),
-                contentPadding = PaddingValues(0.dp)
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Brush.horizontalGradient(listOf(BravexoBuyGreen, BravexoBrandTeal)))
+                    .clickable(onClick = onQuickBuy),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Quick Buy ${quickBuySol} SOL", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = BravexoBgDeep, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Quick Buy ${quickBuySol} SOL", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = BravexoBgDeep)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CalloutMetricCol(label: String, value: String, color: androidx.compose.ui.graphics.Color) {
+private fun CalloutMetricCol(label: String, value: String, color: Color) {
     Column {
         Text(label, style = MaterialTheme.typography.bodySmall, fontSize = 9.sp, color = BravexoTextMuted)
-        Text(value, style = MonoMetricSmall, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
+        Text(value, style = MonoMetricSmall, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = color)
     }
 }
 
@@ -505,7 +611,7 @@ private fun AddManualCalloutDialog(
                     label = { Text("Filtruj token") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BravexoIcePrimary,
+                        focusedBorderColor = BravexoBrandTeal,
                         unfocusedBorderColor = BravexoGlassBorder,
                         focusedTextColor = BravexoTextPrimary,
                         unfocusedTextColor = BravexoTextPrimary
@@ -521,6 +627,7 @@ private fun AddManualCalloutDialog(
                         FilterPillChip(
                             label = tok.symbol,
                             selected = selectedToken?.mint == tok.mint,
+                            accent = BravexoBrandTeal,
                             onClick = { selectedToken = tok }
                         )
                     }
@@ -529,7 +636,7 @@ private fun AddManualCalloutDialog(
                     Text(
                         text = "Wybrany: ${it.symbol} (${BravexoFormat.formatUsdCompact(it.marketCapUsd)})",
                         style = MonoMetricSmall,
-                        color = BravexoIceLight
+                        color = BravexoBrandTeal
                     )
                 }
                 OutlinedTextField(
@@ -539,7 +646,7 @@ private fun AddManualCalloutDialog(
                     minLines = 2,
                     maxLines = 4,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BravexoIcePrimary,
+                        focusedBorderColor = BravexoBrandTeal,
                         unfocusedBorderColor = BravexoGlassBorder,
                         focusedTextColor = BravexoTextPrimary,
                         unfocusedTextColor = BravexoTextPrimary
@@ -551,9 +658,9 @@ private fun AddManualCalloutDialog(
             Button(
                 onClick = { selectedToken?.let { onConfirm(it, note) } },
                 enabled = selectedToken != null,
-                colors = ButtonDefaults.buttonColors(containerColor = BravexoIcePrimary, contentColor = BravexoBgDeep)
+                colors = ButtonDefaults.buttonColors(containerColor = BravexoBrandTeal, contentColor = BravexoBgDeep)
             ) {
-                Text("Zapisz Callout")
+                Text("Zapisz Callout", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

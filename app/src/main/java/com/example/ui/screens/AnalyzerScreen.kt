@@ -18,15 +18,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CandlestickChart
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,6 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -67,24 +73,32 @@ import com.example.domain.math.BondingCurveMath
 import com.example.domain.model.ChartStyle
 import com.example.domain.model.ChartTimeframe
 import com.example.domain.model.ChartValueMode
+import com.example.domain.model.DisplayCurrency
 import com.example.domain.model.LiveMarketTrade
 import com.example.domain.model.OhlcvCandle
 import com.example.domain.model.RiskMomentumMetrics
 import com.example.ui.components.BondingCurveProgressBar
 import com.example.ui.components.BravexoFormat
+import com.example.ui.components.CircularCurveTokenAvatar
 import com.example.ui.components.GlassCard
 import com.example.ui.components.InteractiveCandlestickChart
-import com.example.ui.components.TokenAvatar
+import com.example.ui.components.LaunchpadBadge
+import com.example.ui.components.NeonGlassCard
+import com.example.ui.components.SocialAndAuditStrip
+import com.example.ui.theme.BravexoAuroraViolet
 import com.example.ui.theme.BravexoBgDeep
+import com.example.ui.theme.BravexoBrandBlue
+import com.example.ui.theme.BravexoBrandTeal
 import com.example.ui.theme.BravexoBuyGreen
+import com.example.ui.theme.BravexoBuyGreenBright
 import com.example.ui.theme.BravexoBuyGreenDim
 import com.example.ui.theme.BravexoGlassBorder
 import com.example.ui.theme.BravexoGlassBorderBright
-import com.example.ui.theme.BravexoGlassFill
 import com.example.ui.theme.BravexoGlassFillElevated
 import com.example.ui.theme.BravexoIceLight
 import com.example.ui.theme.BravexoIcePrimary
 import com.example.ui.theme.BravexoMidnight
+import com.example.ui.theme.BravexoNeonCyan
 import com.example.ui.theme.BravexoSellRose
 import com.example.ui.theme.BravexoSellRoseDim
 import com.example.ui.theme.BravexoTextMuted
@@ -94,6 +108,7 @@ import com.example.ui.theme.BravexoWarnAmber
 import com.example.ui.theme.BravexoWarnAmberDim
 import com.example.ui.theme.MonoMetricMedium
 import com.example.ui.theme.MonoMetricSmall
+import com.example.ui.theme.launchpadAccentColor
 import java.util.Locale
 
 @Composable
@@ -102,6 +117,7 @@ fun AnalyzerScreen(
     position: PositionEntity?,
     wallet: WalletStateEntity,
     solPriceUsd: Double,
+    displayCurrency: DisplayCurrency = DisplayCurrency.SOL,
     candles: List<OhlcvCandle>,
     userFills: List<TradeFillEntity>,
     liveTrades: List<LiveMarketTrade>,
@@ -142,7 +158,28 @@ fun AnalyzerScreen(
                 .padding(20.dp),
             contentAlignment = Alignment.Center
         ) {
-            GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 24.dp) {
+            NeonGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                accentStart = BravexoBrandBlue,
+                accentEnd = BravexoBrandTeal,
+                contentPadding = 24.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(BravexoBrandTeal.copy(alpha = 0.16f))
+                        .border(1.dp, BravexoBrandTeal.copy(alpha = 0.6f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CandlestickChart,
+                        contentDescription = null,
+                        tint = BravexoBrandTeal,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "Wybierz token z Trenches lub Database",
                     style = MaterialTheme.typography.titleMedium,
@@ -150,7 +187,7 @@ fun AnalyzerScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Kliknij dowolny token lub przycisk Chart, aby otworzyc wykres swiecowy live i terminal Buy/Sell.",
+                    text = "Kliknij dowolny token lub przycisk Chart, aby uruchomic wykres swiecowy live i kokpit Buy/Sell 1:1.",
                     style = MaterialTheme.typography.bodySmall,
                     color = BravexoTextSecondary
                 )
@@ -161,6 +198,7 @@ fun AnalyzerScreen(
 
     val parsedBuySol = BondingCurveMath.parseNumericInput(buySolInput) ?: 0.0
     val parsedSellTokens = BondingCurveMath.parseNumericInput(sellTokenInput) ?: 0.0
+    val lpAccent = launchpadAccentColor(token.launchpad)
 
     val activeQuote = remember(token, isBuyMode, parsedBuySol, parsedSellTokens, wallet.priorityFeeSol, solPriceUsd) {
         if (isBuyMode) {
@@ -178,18 +216,26 @@ fun AnalyzerScreen(
             .testTag("analyzer_scroll_container"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. TOKEN HEADER CARD
-        GlassCard(
+        // 1. HOLOGRAPHIC TOKEN HEADER CARD
+        NeonGlassCard(
             modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 16.dp,
-            borderColor = BravexoGlassBorderBright,
-            contentPadding = 12.dp
+            cornerRadius = 20.dp,
+            accentStart = lpAccent,
+            accentEnd = BravexoBrandTeal,
+            contentPadding = 13.dp
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TokenAvatar(imageUri = token.imageUri, symbol = token.symbol, size = 46.dp)
+                CircularCurveTokenAvatar(
+                    imageUri = token.imageUri,
+                    symbol = token.symbol,
+                    launchpad = token.launchpad,
+                    progressPercent = token.bondingCurveProgress,
+                    isMigrated = token.isMigrated,
+                    size = 54.dp
+                )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -199,99 +245,168 @@ fun AnalyzerScreen(
                         Text(
                             text = token.symbol,
                             style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
                             color = BravexoTextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        LaunchpadBadge(launchpadKey = token.launchpad)
                         Text(
                             text = BravexoFormat.formatAge(token.createdAtMillis),
                             style = MonoMetricSmall,
-                            color = BravexoIcePrimary
+                            color = BravexoBrandTeal
                         )
                     }
+                    Spacer(modifier = Modifier.height(3.dp))
                     Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable {
-                                clipboard.setText(AnnotatedString(token.mint))
-                                onCopyMintToast("Skopiowano mint: ${BravexoFormat.shortenAddress(token.mint)}")
-                            }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = BravexoFormat.shortenAddress(token.mint),
-                            style = MonoMetricSmall,
-                            fontSize = 11.sp,
-                            color = BravexoTextSecondary
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "Kopiuj adres mint",
-                            tint = BravexoIcePrimary,
-                            modifier = Modifier.size(13.dp)
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(BravexoBgDeep.copy(alpha = 0.65f))
+                                .border(0.7.dp, BravexoGlassBorder, RoundedCornerShape(7.dp))
+                                .clickable {
+                                    clipboard.setText(AnnotatedString(token.mint))
+                                    onCopyMintToast("Skopiowano mint: ${BravexoFormat.shortenAddress(token.mint)}")
+                                }
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = BravexoFormat.shortenAddress(token.mint),
+                                style = MonoMetricSmall,
+                                fontSize = 10.sp,
+                                color = BravexoTextSecondary
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Kopiuj adres mint",
+                                tint = BravexoBrandTeal,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        SocialAndAuditStrip(
+                            twitter = token.twitter,
+                            website = token.website,
+                            telegram = token.telegram,
+                            mintAuthDisabled = token.mintAuthDisabled,
+                            freezeAuthDisabled = token.freezeAuthDisabled,
+                            isVerified = token.isVerified
                         )
                     }
                 }
 
-                // Callout Button
-                OutlinedButton(
+                Surface(
                     onClick = { showCalloutDialog = true },
                     modifier = Modifier
                         .height(34.dp)
                         .testTag("analyzer_callout_button"),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, BravexoIcePrimary),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                    shape = RoundedCornerShape(11.dp),
+                    color = BravexoBrandBlue.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, BravexoBrandTeal.copy(alpha = 0.7f))
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Campaign,
-                        contentDescription = null,
-                        tint = BravexoIceLight,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Callout", fontSize = 11.sp, color = BravexoIceLight, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Campaign,
+                            contentDescription = "Dodaj callout",
+                            tint = BravexoBrandTeal,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Call",
+                            fontSize = 11.sp,
+                            color = BravexoTextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(11.dp))
 
+            // Primary Telemetry Row
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(BravexoBgDeep.copy(alpha = 0.58f))
+                    .border(0.7.dp, BravexoGlassBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text("Market Cap", style = MaterialTheme.typography.bodySmall, fontSize = 10.sp, color = BravexoTextMuted)
-                    Text(
-                        text = BravexoFormat.formatUsdCompact(token.marketCapUsd),
-                        style = MonoMetricMedium,
-                        fontSize = 16.sp,
-                        color = BravexoTextPrimary
-                    )
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Cena (SOL)", style = MaterialTheme.typography.bodySmall, fontSize = 10.sp, color = BravexoTextMuted)
-                    Text(
-                        text = BravexoFormat.formatPriceSol(token.priceSol),
-                        style = MonoMetricMedium,
-                        fontSize = 13.sp,
-                        color = BravexoIceLight
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text("Wolumen", style = MaterialTheme.typography.bodySmall, fontSize = 10.sp, color = BravexoTextMuted)
-                    Text(
-                        text = "${String.format(Locale.US, "%.1f", token.volumeSol)} SOL",
-                        style = MonoMetricMedium,
-                        fontSize = 13.sp,
-                        color = BravexoBuyGreen
-                    )
-                }
+                AnalyzerHeroMetric(
+                    label = "Market Cap",
+                    value = BravexoFormat.formatUsdCompact(token.marketCapUsd),
+                    valueColor = BravexoTextPrimary,
+                    align = Alignment.Start
+                )
+                AnalyzerHeroMetric(
+                    label = if (displayCurrency == DisplayCurrency.USD) "Cena ($)" else "Cena (SOL)",
+                    value = if (displayCurrency == DisplayCurrency.USD) {
+                        val pUsd = token.priceSol * solPriceUsd
+                        if (pUsd >= 0.01) "$${String.format(Locale.US, "%.4f", pUsd)}"
+                        else "$${String.format(Locale.US, "%.7f", pUsd)}"
+                    } else {
+                        BravexoFormat.formatPriceSol(token.priceSol)
+                    },
+                    valueColor = BravexoIceLight,
+                    align = Alignment.CenterHorizontally
+                )
+                AnalyzerHeroMetric(
+                    label = "Wolumen",
+                    value = if (displayCurrency == DisplayCurrency.USD) {
+                        val vUsd = if (token.volume24hUsd > 0.0) token.volume24hUsd else token.volumeSol * solPriceUsd
+                        BravexoFormat.formatUsdCompact(vUsd)
+                    } else {
+                        "${String.format(Locale.US, "%.1f", token.volumeSol)} SOL"
+                    },
+                    valueColor = BravexoBuyGreen,
+                    align = Alignment.End
+                )
+            }
+
+            Spacer(modifier = Modifier.height(7.dp))
+
+            // Pro On-Chain Micro Telemetry Strip (Liquidity, Holders, Top10, Organic)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AnalyzerMicroStatPill(
+                    label = "LIQ",
+                    value = if (token.liquidityUsd > 0.0) BravexoFormat.formatUsdCompact(token.liquidityUsd) else "--",
+                    accent = BravexoBrandBlue,
+                    modifier = Modifier.weight(1f)
+                )
+                AnalyzerMicroStatPill(
+                    label = "HOLD",
+                    value = if (token.holderCount > 0) BravexoFormat.formatCountCompact(token.holderCount) else "--",
+                    accent = BravexoBrandTeal,
+                    modifier = Modifier.weight(1f)
+                )
+                AnalyzerMicroStatPill(
+                    label = "TOP10",
+                    value = if (token.topHoldersPercent > 0.0) "${String.format(Locale.US, "%.0f", token.topHoldersPercent)}%" else "--",
+                    accent = if (token.topHoldersPercent > 35.0) BravexoSellRose else BravexoIceLight,
+                    modifier = Modifier.weight(1f)
+                )
+                AnalyzerMicroStatPill(
+                    label = "ORG",
+                    value = if (token.organicScore > 0.0) "${token.organicScore.toInt()}" else "--",
+                    accent = if (token.organicScore >= 60.0) BravexoBuyGreen else BravexoWarnAmber,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -302,11 +417,27 @@ fun AnalyzerScreen(
                     isMigrated = token.isMigrated,
                     modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = if (token.isMigrated) "MIGRATED" else "${String.format(Locale.US, "%.1f", token.bondingCurveProgress)}%",
-                    style = MonoMetricSmall,
-                    color = if (token.isMigrated) BravexoBuyGreen else BravexoIceLight
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(
+                            if (token.isMigrated) BravexoBuyGreenDim else BravexoBrandBlue.copy(alpha = 0.16f)
+                        )
+                        .border(
+                            0.7.dp,
+                            if (token.isMigrated) BravexoBuyGreen.copy(alpha = 0.6f) else BravexoBrandTeal.copy(alpha = 0.5f),
+                            RoundedCornerShape(7.dp)
+                        )
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (token.isMigrated) "MIGRATED" else "${String.format(Locale.US, "%.1f", token.bondingCurveProgress)}%",
+                        style = MonoMetricSmall,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (token.isMigrated) BravexoBuyGreen else BravexoBrandTeal
+                    )
+                }
             }
         }
 
@@ -323,6 +454,7 @@ fun AnalyzerScreen(
                     FilterPillChip(
                         label = tf.label,
                         selected = timeframe == tf,
+                        accent = BravexoBrandTeal,
                         onClick = { onTimeframeSelected(tf) }
                     )
                 }
@@ -330,13 +462,13 @@ fun AnalyzerScreen(
                 FilterPillChip(
                     label = "Candles",
                     selected = chartStyle == ChartStyle.CANDLES,
-                    accent = BravexoIceLight,
+                    accent = BravexoBrandBlue,
                     onClick = { onChartStyleSelected(ChartStyle.CANDLES) }
                 )
                 FilterPillChip(
                     label = "Area",
                     selected = chartStyle == ChartStyle.AREA,
-                    accent = BravexoIceLight,
+                    accent = BravexoAuroraViolet,
                     onClick = { onChartStyleSelected(ChartStyle.AREA) }
                 )
                 FilterPillChip(
@@ -352,12 +484,12 @@ fun AnalyzerScreen(
                 )
                 IconButton(
                     onClick = onRefreshChart,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Odswiez wykres",
-                        tint = BravexoIceLight,
+                        tint = BravexoBrandTeal,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -374,56 +506,71 @@ fun AnalyzerScreen(
             )
         }
 
-        // 3. 1:1 PUMP.FUN STYLE BUY / SELL TERMINAL (ZERO SLIPPAGE / SELL BLOCKS)
-        GlassCard(
+        // 3. 1:1 PUMP.FUN GLOWING COCKPIT BUY / SELL TERMINAL (ZERO SLIPPAGE / SELL BLOCKS)
+        NeonGlassCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("pump_trade_panel"),
-            cornerRadius = 18.dp,
-            borderColor = if (isBuyMode) BravexoBuyGreen.copy(alpha = 0.45f) else BravexoSellRose.copy(alpha = 0.45f),
-            fillColor = BravexoGlassFillElevated,
+            cornerRadius = 20.dp,
+            accentStart = if (isBuyMode) BravexoBuyGreen else BravexoSellRose,
+            accentEnd = if (isBuyMode) BravexoBrandTeal else BravexoAuroraViolet,
             contentPadding = 14.dp
         ) {
-            // Buy / Sell Segmented Toggle
+            // Luminous Buy / Sell Segmented Toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(BravexoBgDeep)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(BravexoBgDeep.copy(alpha = 0.85f))
+                    .border(0.8.dp, BravexoGlassBorder, RoundedCornerShape(13.dp))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (isBuyMode) BravexoBuyGreen else BravexoMidnight)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isBuyMode) {
+                                Brush.horizontalGradient(listOf(BravexoBuyGreen, BravexoBrandTeal))
+                            } else {
+                                Brush.horizontalGradient(listOf(BravexoMidnight, BravexoMidnight))
+                            }
+                        )
                         .clickable { isBuyMode = true }
-                        .padding(vertical = 10.dp)
+                        .padding(vertical = 11.dp)
                         .testTag("trade_tab_buy"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Buy",
+                        text = "BUY",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp,
                         color = if (isBuyMode) BravexoBgDeep else BravexoTextSecondary
                     )
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (!isBuyMode) BravexoSellRose else BravexoMidnight)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (!isBuyMode) {
+                                Brush.horizontalGradient(listOf(BravexoSellRose, Color(0xFFF43F5E)))
+                            } else {
+                                Brush.horizontalGradient(listOf(BravexoMidnight, BravexoMidnight))
+                            }
+                        )
                         .clickable { isBuyMode = false }
-                        .padding(vertical = 10.dp)
+                        .padding(vertical = 11.dp)
                         .testTag("trade_tab_sell"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Sell",
+                        text = "SELL",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp,
                         color = if (!isBuyMode) BravexoBgDeep else BravexoTextSecondary
                     )
                 }
@@ -435,13 +582,18 @@ fun AnalyzerScreen(
                 // BUY MODE: Free numeric entry (., supported) for ANY SOL amount up to full MAX balance
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Kwota (SOL)", style = MaterialTheme.typography.labelMedium, color = BravexoTextSecondary)
                     Text(
-                        text = "Saldo: ${BravexoFormat.formatSol(wallet.solBalance, 4)}",
+                        text = if (displayCurrency == DisplayCurrency.USD) {
+                            "Saldo: ${BravexoFormat.formatUsdCompact(wallet.solBalance * solPriceUsd)} (${String.format(Locale.US, "%.2f", wallet.solBalance)} SOL)"
+                        } else {
+                            "Saldo: ${BravexoFormat.formatSol(wallet.solBalance, 4)}"
+                        },
                         style = MonoMetricSmall,
-                        color = BravexoIceLight
+                        color = BravexoBrandTeal
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -449,7 +601,6 @@ fun AnalyzerScreen(
                 OutlinedTextField(
                     value = buySolInput,
                     onValueChange = { raw ->
-                        // Allow digits, dot, and comma freely with zero arbitrary caps!
                         val filtered = raw.filter { it.isDigit() || it == '.' || it == ',' }
                         buySolInput = filtered
                     },
@@ -459,16 +610,16 @@ fun AnalyzerScreen(
                     singleLine = true,
                     placeholder = { Text("0.00", color = BravexoTextMuted) },
                     suffix = {
-                        Text("SOL", style = MonoMetricMedium, color = BravexoIceLight)
+                        Text("SOL", style = MonoMetricMedium, color = BravexoBuyGreen, fontWeight = FontWeight.Bold)
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    textStyle = MonoMetricMedium.copy(fontSize = 17.sp, color = BravexoTextPrimary),
-                    shape = RoundedCornerShape(12.dp),
+                    textStyle = MonoMetricMedium.copy(fontSize = 18.sp, color = BravexoTextPrimary),
+                    shape = RoundedCornerShape(13.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = BravexoBuyGreen,
                         unfocusedBorderColor = BravexoGlassBorder,
-                        focusedContainerColor = BravexoBgDeep,
-                        unfocusedContainerColor = BravexoBgDeep
+                        focusedContainerColor = BravexoBgDeep.copy(alpha = 0.9f),
+                        unfocusedContainerColor = BravexoBgDeep.copy(alpha = 0.85f)
                     )
                 )
 
@@ -491,12 +642,17 @@ fun AnalyzerScreen(
                         }
                     )
                     buyChips.forEach { (label, action) ->
+                        val isMax = label == "MAX"
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(BravexoMidnight)
-                                .border(0.8.dp, BravexoGlassBorder, RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (isMax) BravexoBuyGreenDim else BravexoMidnight)
+                                .border(
+                                    0.9.dp,
+                                    if (isMax) BravexoBuyGreen.copy(alpha = 0.65f) else BravexoGlassBorder,
+                                    RoundedCornerShape(9.dp)
+                                )
                                 .clickable(onClick = action)
                                 .padding(vertical = 8.dp)
                                 .testTag("buy_preset_${label.lowercase()}"),
@@ -506,8 +662,8 @@ fun AnalyzerScreen(
                                 text = label,
                                 style = MonoMetricSmall,
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (label == "MAX") BravexoBuyGreen else BravexoIceLight,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isMax) BravexoBuyGreen else BravexoIceLight,
                                 maxLines = 1
                             )
                         }
@@ -519,13 +675,14 @@ fun AnalyzerScreen(
                 val estValueSol = ownedTokens * token.priceSol
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Ilosc (${token.symbol})", style = MaterialTheme.typography.labelMedium, color = BravexoTextSecondary)
                     Text(
                         text = "Masz: ${BravexoFormat.formatTokensCompact(ownedTokens)} (${String.format(Locale.US, "%.3f", estValueSol)} SOL)",
                         style = MonoMetricSmall,
-                        color = BravexoIceLight
+                        color = BravexoSellRose
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -542,22 +699,21 @@ fun AnalyzerScreen(
                     singleLine = true,
                     placeholder = { Text("0.00", color = BravexoTextMuted) },
                     suffix = {
-                        Text(token.symbol, style = MonoMetricSmall, color = BravexoSellRose)
+                        Text(token.symbol, style = MonoMetricSmall, color = BravexoSellRose, fontWeight = FontWeight.Bold)
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    textStyle = MonoMetricMedium.copy(fontSize = 17.sp, color = BravexoTextPrimary),
-                    shape = RoundedCornerShape(12.dp),
+                    textStyle = MonoMetricMedium.copy(fontSize = 18.sp, color = BravexoTextPrimary),
+                    shape = RoundedCornerShape(13.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = BravexoSellRose,
                         unfocusedBorderColor = BravexoGlassBorder,
-                        focusedContainerColor = BravexoBgDeep,
-                        unfocusedContainerColor = BravexoBgDeep
+                        focusedContainerColor = BravexoBgDeep.copy(alpha = 0.9f),
+                        unfocusedContainerColor = BravexoBgDeep.copy(alpha = 0.85f)
                     )
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Quick Sell Chips: Reset, 25%, 50%, 75%, 100%
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -570,12 +726,17 @@ fun AnalyzerScreen(
                         "100%" to 1.00
                     )
                     sellChips.forEach { (label, frac) ->
+                        val isAll = label == "100%"
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(BravexoMidnight)
-                                .border(0.8.dp, BravexoGlassBorder, RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (isAll) BravexoSellRoseDim else BravexoMidnight)
+                                .border(
+                                    0.9.dp,
+                                    if (isAll) BravexoSellRose.copy(alpha = 0.65f) else BravexoGlassBorder,
+                                    RoundedCornerShape(9.dp)
+                                )
                                 .clickable {
                                     sellTokenInput = if (frac <= 0.0 || ownedTokens <= 0.0) ""
                                     else String.format(Locale.US, "%.4f", ownedTokens * frac).trimEnd('0').trimEnd('.')
@@ -588,8 +749,8 @@ fun AnalyzerScreen(
                                 text = label,
                                 style = MonoMetricSmall,
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (label == "100%") BravexoSellRose else BravexoIceLight,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAll) BravexoSellRose else BravexoIceLight,
                                 maxLines = 1
                             )
                         }
@@ -599,15 +760,15 @@ fun AnalyzerScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Bonding Curve Quote Preview (x * y = k, 1% Pump.fun fee + Priority Fee)
+            // Bonding Curve Quote Breakdown
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(BravexoBgDeep.copy(alpha = 0.72f))
-                    .border(0.7.dp, BravexoGlassBorder, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(BravexoBgDeep.copy(alpha = 0.74f))
+                    .border(0.8.dp, BravexoGlassBorder, RoundedCornerShape(12.dp))
                     .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 QuoteLine(
                     label = if (isBuyMode) "Otrzymasz (szac.)" else "Otrzymasz SOL",
@@ -626,7 +787,7 @@ fun AnalyzerScreen(
                 QuoteLine(
                     label = "Price Impact (x*y=k)",
                     value = "${String.format(Locale.US, "%.2f", activeQuote.priceImpactPercent)}%",
-                    valueColor = if (activeQuote.isHighImpactWarning) BravexoWarnAmber else BravexoIceLight
+                    valueColor = if (activeQuote.isHighImpactWarning) BravexoWarnAmber else BravexoBrandTeal
                 )
             }
 
@@ -638,7 +799,7 @@ fun AnalyzerScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(BravexoWarnAmberDim)
-                        .border(0.8.dp, BravexoWarnAmber.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .border(0.9.dp, BravexoWarnAmber.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -660,69 +821,122 @@ fun AnalyzerScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Place Buy / Sell Order Button (Zero slippage blocking!)
             val canExecute = if (isBuyMode) {
                 parsedBuySol > 0.0 && parsedBuySol <= wallet.solBalance + 1e-9
             } else {
                 (position?.tokenAmount ?: 0.0) > 0.0 && parsedSellTokens > 0.0
             }
 
-            Button(
-                onClick = {
-                    if (isBuyMode) {
-                        onExecuteBuy(token, parsedBuySol)
-                    } else {
-                        val owned = position?.tokenAmount ?: 0.0
-                        val sellAll = parsedSellTokens >= owned * 0.999
-                        onExecuteSell(token.mint, parsedSellTokens, sellAll)
-                        if (sellAll) sellTokenInput = ""
-                    }
-                },
-                enabled = canExecute,
+            val ctaBrush = when {
+                !canExecute -> Brush.horizontalGradient(listOf(BravexoMidnight, BravexoMidnight))
+                isBuyMode -> Brush.horizontalGradient(listOf(BravexoBuyGreenBright, BravexoBuyGreen, BravexoBrandTeal))
+                else -> Brush.horizontalGradient(listOf(BravexoSellRose, Color(0xFFF43F5E)))
+            }
+
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ctaBrush)
+                    .border(
+                        width = if (canExecute) 1.dp else 0.7.dp,
+                        color = if (canExecute) Color.White.copy(alpha = 0.28f) else BravexoGlassBorder,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    .clickable(enabled = canExecute) {
+                        if (isBuyMode) {
+                            onExecuteBuy(token, parsedBuySol)
+                        } else {
+                            val owned = position?.tokenAmount ?: 0.0
+                            val sellAll = parsedSellTokens >= owned * 0.999
+                            onExecuteSell(token.mint, parsedSellTokens, sellAll)
+                            if (sellAll) sellTokenInput = ""
+                        }
+                    }
                     .testTag(if (isBuyMode) "place_buy_order_button" else "place_sell_order_button"),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isBuyMode) BravexoBuyGreen else BravexoSellRose,
-                    contentColor = BravexoBgDeep,
-                    disabledContainerColor = BravexoMidnight,
-                    disabledContentColor = BravexoTextMuted
-                )
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = if (isBuyMode) {
-                        if (parsedBuySol > wallet.solBalance + 1e-9) "Niewystarczajace saldo SOL"
-                        else "Kup ${token.symbol} za ${String.format(Locale.US, "%.3f", parsedBuySol)} SOL"
-                    } else {
-                        if ((position?.tokenAmount ?: 0.0) <= 0.0) "Brak posiadanych tokenow"
-                        else "Sprzedaj ${BravexoFormat.formatTokensCompact(parsedSellTokens)} ${token.symbol}"
-                    },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    if (canExecute) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = BravexoBgDeep,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                    }
+                    Text(
+                        text = if (isBuyMode) {
+                            if (parsedBuySol > wallet.solBalance + 1e-9) "Niewystarczajace saldo SOL"
+                            else "Kup ${token.symbol} za ${String.format(Locale.US, "%.3f", parsedBuySol)} SOL"
+                        } else {
+                            if ((position?.tokenAmount ?: 0.0) <= 0.0) "Brak posiadanych tokenow"
+                            else "Sprzedaj ${BravexoFormat.formatTokensCompact(parsedSellTokens)} ${token.symbol}"
+                        },
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp,
+                        color = if (canExecute) BravexoBgDeep else BravexoTextMuted
+                    )
+                }
             }
         }
 
-        // 4. RISK & MOMENTUM ANALYZER
+        // 4. RISK, AUDIT & MOMENTUM ANALYZER
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 16.dp,
-            contentPadding = 12.dp
+            cornerRadius = 18.dp,
+            borderColor = BravexoBrandBlue.copy(alpha = 0.45f),
+            contentPadding = 13.dp
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = BravexoBrandTeal,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Audit & Momentum Telemetry",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = BravexoTextPrimary
+                    )
+                }
                 Icon(
-                    imageVector = Icons.Rounded.Security,
+                    imageVector = Icons.Rounded.Shield,
                     contentDescription = null,
-                    tint = BravexoIcePrimary,
-                    modifier = Modifier.size(18.dp)
+                    tint = if (token.mintAuthDisabled && token.freezeAuthDisabled) BravexoBuyGreen else BravexoSellRose,
+                    modifier = Modifier.size(16.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Risk & Momentum Analyzer",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = BravexoTextPrimary
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Contract Security Audit Pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AuditBadgePill(
+                    label = if (token.mintAuthDisabled) "Mint Auth: OFF" else "Mint Auth: ON",
+                    isSafe = token.mintAuthDisabled,
+                    modifier = Modifier.weight(1f)
+                )
+                AuditBadgePill(
+                    label = if (token.freezeAuthDisabled) "Freeze Auth: OFF" else "Freeze Auth: ON",
+                    isSafe = token.freezeAuthDisabled,
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -758,6 +972,7 @@ fun AnalyzerScreen(
                     Text(
                         text = riskMetrics.devWalletActivity,
                         style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
                         color = if (riskMetrics.devSoldDetected) BravexoSellRose else BravexoBuyGreen
                     )
                 }
@@ -766,13 +981,14 @@ fun AnalyzerScreen(
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Sniperzy (pierwsze 15s)", style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, color = BravexoTextSecondary)
                 Text(
                     text = "${riskMetrics.sniperCount15s} portfeli (${String.format(Locale.US, "%.2f", riskMetrics.sniperSol15s)} SOL)",
                     style = MonoMetricSmall,
-                    color = if (riskMetrics.sniperCount15s > 4) BravexoWarnAmber else BravexoIceLight
+                    color = if (riskMetrics.sniperCount15s > 4) BravexoWarnAmber else BravexoBrandTeal
                 )
             }
         }
@@ -780,8 +996,8 @@ fun AnalyzerScreen(
         // 5. LIVE TRADE TAPE / MY FILLS
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 16.dp,
-            contentPadding = 12.dp
+            cornerRadius = 18.dp,
+            contentPadding = 13.dp
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -790,6 +1006,7 @@ fun AnalyzerScreen(
                 FilterPillChip(
                     label = "Live Trade Tape (${liveTrades.size})",
                     selected = tapeTabIndex == 0,
+                    accent = BravexoBrandTeal,
                     onClick = { tapeTabIndex = 0 }
                 )
                 FilterPillChip(
@@ -813,24 +1030,39 @@ fun AnalyzerScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         liveTrades.take(25).forEach { t ->
                             val accent = if (t.isBuy) BravexoBuyGreen else BravexoSellRose
+                            val pillBg = if (t.isBuy) BravexoBuyGreenDim else BravexoSellRoseDim
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(BravexoMidnight.copy(alpha = 0.7f))
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(BravexoMidnight.copy(alpha = 0.78f))
+                                    .border(0.6.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(9.dp))
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(pillBg)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = if (t.isBuy) "BUY" else "SELL",
+                                        style = MonoMetricSmall,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent
+                                    )
+                                }
                                 Text(
-                                    text = if (t.isBuy) "BUY" else "SELL",
+                                    text = if (displayCurrency == DisplayCurrency.USD) {
+                                        BravexoFormat.formatUsdCompact(t.solAmount * solPriceUsd)
+                                    } else {
+                                        "${String.format(Locale.US, "%.3f", t.solAmount)} SOL"
+                                    },
                                     style = MonoMetricSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accent
-                                )
-                                Text(
-                                    text = "${String.format(Locale.US, "%.3f", t.solAmount)} SOL",
-                                    style = MonoMetricSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = BravexoTextPrimary
                                 )
                                 Text(
@@ -863,9 +1095,10 @@ fun AnalyzerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(BravexoMidnight.copy(alpha = 0.8f))
-                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(BravexoMidnight.copy(alpha = 0.82f))
+                                    .border(0.7.dp, accent.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 9.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -886,22 +1119,22 @@ fun AnalyzerScreen(
                                 if (!isBuy && f.isClosingTrade) {
                                     Surface(
                                         onClick = { onReplayClip(f) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = BravexoIcePrimary.copy(alpha = 0.2f),
-                                        border = BorderStroke(0.8.dp, BravexoIcePrimary)
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = BravexoBrandBlue.copy(alpha = 0.22f),
+                                        border = BorderStroke(0.9.dp, BravexoBrandTeal)
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.PlayCircleOutline,
                                                 contentDescription = "Odtworz klip",
-                                                tint = BravexoIceLight,
+                                                tint = BravexoBrandTeal,
                                                 modifier = Modifier.size(14.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(3.dp))
-                                            Text("Clip", style = MonoMetricSmall, color = BravexoIceLight)
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Clip", style = MonoMetricSmall, fontWeight = FontWeight.Bold, color = BravexoTextPrimary)
                                         }
                                     }
                                 }
@@ -911,6 +1144,7 @@ fun AnalyzerScreen(
                 }
             }
         }
+        Spacer(modifier = Modifier.height(6.dp))
     }
 
     if (showCalloutDialog) {
@@ -923,7 +1157,7 @@ fun AnalyzerScreen(
                     Text(
                         text = "Call MC: ${BravexoFormat.formatUsdCompact(token.marketCapUsd)}",
                         style = MonoMetricSmall,
-                        color = BravexoIceLight
+                        color = BravexoBrandTeal
                     )
                     OutlinedTextField(
                         value = calloutNote,
@@ -931,7 +1165,7 @@ fun AnalyzerScreen(
                         label = { Text("Teza / notatka") },
                         minLines = 2,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BravexoIcePrimary,
+                            focusedBorderColor = BravexoBrandTeal,
                             unfocusedBorderColor = BravexoGlassBorder,
                             focusedTextColor = BravexoTextPrimary,
                             unfocusedTextColor = BravexoTextPrimary
@@ -946,9 +1180,9 @@ fun AnalyzerScreen(
                         calloutNote = ""
                         showCalloutDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = BravexoIcePrimary, contentColor = BravexoBgDeep)
+                    colors = ButtonDefaults.buttonColors(containerColor = BravexoBrandTeal, contentColor = BravexoBgDeep)
                 ) {
-                    Text("Zapisz")
+                    Text("Zapisz", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -961,10 +1195,86 @@ fun AnalyzerScreen(
 }
 
 @Composable
+private fun AnalyzerHeroMetric(
+    label: String,
+    value: String,
+    valueColor: Color,
+    align: Alignment.Horizontal
+) {
+    Column(horizontalAlignment = align) {
+        Text(label, style = MaterialTheme.typography.bodySmall, fontSize = 9.5.sp, color = BravexoTextMuted)
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MonoMetricMedium,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun AnalyzerMicroStatPill(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(BravexoBgDeep.copy(alpha = 0.56f))
+            .border(0.7.dp, accent.copy(alpha = 0.3f), RoundedCornerShape(9.dp))
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, style = MonoMetricSmall, fontSize = 8.5.sp, color = BravexoTextMuted)
+        Text(
+            text = value,
+            style = MonoMetricSmall,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun AuditBadgePill(
+    label: String,
+    isSafe: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (isSafe) BravexoBuyGreen else BravexoSellRose
+    val bg = if (isSafe) BravexoBuyGreenDim else BravexoSellRoseDim
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(bg)
+            .border(0.8.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(9.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MonoMetricSmall,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun QuoteLine(
     label: String,
     value: String,
-    valueColor: androidx.compose.ui.graphics.Color
+    valueColor: Color
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1007,21 +1317,22 @@ private fun PressureBarRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(7.dp)
+                .height(8.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(BravexoMidnight)
+                .border(0.5.dp, BravexoGlassBorder, RoundedCornerShape(4.dp))
         ) {
             Box(
                 modifier = Modifier
                     .weight(buyFraction)
-                    .height(7.dp)
-                    .background(BravexoBuyGreen)
+                    .height(8.dp)
+                    .background(Brush.horizontalGradient(listOf(BravexoBuyGreenBright, BravexoBrandTeal)))
             )
             Box(
                 modifier = Modifier
                     .weight(1f - buyFraction)
-                    .height(7.dp)
-                    .background(BravexoSellRose)
+                    .height(8.dp)
+                    .background(Brush.horizontalGradient(listOf(BravexoSellRose, Color(0xFFF43F5E))))
             )
         }
     }

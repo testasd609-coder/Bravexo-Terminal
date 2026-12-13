@@ -35,6 +35,7 @@ sealed class PumpPortalEvent {
         val initialBuyTokens: Double,
         val solAmount: Double,
         val signature: String,
+        val pool: String = "pump",
         val timestampMillis: Long
     ) : PumpPortalEvent()
 
@@ -233,6 +234,7 @@ class PumpPortalWebSocketClient(
                     val initialBuy = obj.optDouble("initialBuy", 0.0).takeIf { !it.isNaN() } ?: 0.0
                     val solAmount = obj.optDouble("solAmount", 0.0).takeIf { !it.isNaN() } ?: 0.0
                     val sig = obj.optString("signature", "$mint-$now")
+                    val pool = obj.optString("pool", "pump")
                     _events.tryEmit(
                         PumpPortalEvent.NewToken(
                             mint = mint,
@@ -246,6 +248,7 @@ class PumpPortalWebSocketClient(
                             initialBuyTokens = initialBuy,
                             solAmount = solAmount,
                             signature = sig,
+                            pool = pool,
                             timestampMillis = now
                         )
                     )

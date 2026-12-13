@@ -4,7 +4,10 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
+import com.example.data.local.entity.AccessRequestEntity
 import com.example.data.local.entity.ActionLogEntity
+import com.example.data.local.entity.AuthAccountEntity
 import com.example.data.local.entity.CalloutEntity
 import com.example.data.local.entity.FilterPresetEntity
 import com.example.data.local.entity.PositionEntity
@@ -128,4 +131,52 @@ interface ProfileDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProfile(profile: ProfileEntity)
+}
+
+@Dao
+interface AuthAccountDao {
+    @Query("SELECT * FROM auth_accounts WHERE isSessionActive = 1 AND isActive = 1 LIMIT 1")
+    fun observeActiveAccount(): Flow<AuthAccountEntity?>
+
+    @Query("SELECT * FROM auth_accounts ORDER BY CASE WHEN role = 'ADMIN' THEN 0 ELSE 1 END, createdAtMillis ASC")
+    fun observeAllAccounts(): Flow<List<AuthAccountEntity>>
+
+    @Query("SELECT * FROM auth_accounts WHERE LOWER(username) = LOWER(:identifier) OR LOWER(email) = LOWER(:identifier) LIMIT 1")
+    suspend fun findByIdentifier(identifier: String): AuthAccountEntity?
+
+    @Query("SELECT * FROM auth_accounts WHERE role = 'ADMIN' ORDER BY id ASC LIMIT 1")
+    suspend fun getPrimaryAdmin(): AuthAccountEntity?
+
+    @Query("SELECT COUNT(*) FROM auth_accounts WHERE role = 'ADMIN' AND passwordHash != ''")
+    fun observeConfiguredAdminCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM auth_accounts WHERE role = 'ADMIN' AND passwordHash != ''")
+    suspend fun countConfiguredAdmins(): Int
+
+    @Query("SELECT COUNT(*) FROM auth_accounts WHERE isSessionActive = 1 AND isActive = 1 AND role = 'ADMIN'")
+    suspend fun countActiveAdminSessions(): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAccount(account: AuthAccountEntity): Long
+
+    @Update
+    suspend fun updateAccount(account: AuthAccountEntity)
+
+    @Query("UPDATE auth_accounts SET isSessionActive = 0")
+    suspend fun clearAllActiveSessions()
+
+    @Query("UPDATE auth_accounts SET isSessionActive = 1 WHERE id = :accountId")
+    suspend fun activateSession(accountId: Long)
+}
+
+@Dao
+interface AccessRequestDao {
+    @Query("SELECT * FROM access_requests ORDER BY createdAtMillis DESC")
+    fun observeAllRequests(): Flow<List<AccessRequestEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRequest(request: AccessRequestEntity): Long
+
+    @Query("UPDATE access_requests SET deliveryStatus = :status WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String)
 }

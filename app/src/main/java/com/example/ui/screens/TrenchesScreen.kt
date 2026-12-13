@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,18 +21,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CandlestickChart
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,22 +57,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.FilterPresetEntity
 import com.example.data.local.entity.TokenEntity
-import com.example.domain.math.BondingCurveMath
 import com.example.domain.model.CategoryFilterState
+import com.example.domain.model.DisplayCurrency
+import com.example.domain.model.LaunchpadFilter
 import com.example.domain.model.TrenchesCategory
+import com.example.domain.model.TrenchesSortMode
 import com.example.ui.components.BondingCurveProgressBar
 import com.example.ui.components.BravexoFormat
+import com.example.ui.components.CircularCurveTokenAvatar
 import com.example.ui.components.GlassCard
-import com.example.ui.components.TokenAvatar
+import com.example.ui.components.LaunchpadBadge
+import com.example.ui.components.ProFilterStudioSheet
+import com.example.ui.components.SocialAndAuditStrip
 import com.example.ui.theme.BravexoBgDeep
+import com.example.ui.theme.BravexoBrandBlue
+import com.example.ui.theme.BravexoBrandTeal
 import com.example.ui.theme.BravexoBuyGreen
 import com.example.ui.theme.BravexoBuyGreenDim
 import com.example.ui.theme.BravexoGlassBorder
@@ -79,14 +88,15 @@ import com.example.ui.theme.BravexoGlassBorderBright
 import com.example.ui.theme.BravexoGlassFill
 import com.example.ui.theme.BravexoGlassFillElevated
 import com.example.ui.theme.BravexoIceLight
-import com.example.ui.theme.BravexoIcePrimary
 import com.example.ui.theme.BravexoMidnight
+import com.example.ui.theme.BravexoSellRose
 import com.example.ui.theme.BravexoTextMuted
 import com.example.ui.theme.BravexoTextPrimary
 import com.example.ui.theme.BravexoTextSecondary
 import com.example.ui.theme.BravexoWarnAmber
 import com.example.ui.theme.MonoMetricMedium
 import com.example.ui.theme.MonoMetricSmall
+import com.example.ui.theme.launchpadAccentColor
 import java.util.Locale
 
 @Composable
@@ -94,12 +104,16 @@ fun TrenchesScreen(
     selectedCategory: TrenchesCategory,
     tokens: List<TokenEntity>,
     filterState: CategoryFilterState,
+    launchpadCounts: Map<String, Int>,
     presets: List<FilterPresetEntity>,
     quickBuySol: Double,
+    solPriceUsd: Double = 180.0,
+    displayCurrency: DisplayCurrency = DisplayCurrency.SOL,
     isSyncing: Boolean,
     scrollResetCounter: Int,
     onCategorySelected: (TrenchesCategory) -> Unit,
     onFilterChanged: ((CategoryFilterState) -> CategoryFilterState) -> Unit,
+    onToggleLaunchpad: (LaunchpadFilter) -> Unit,
     onSavePreset: (String) -> Unit,
     onApplyPreset: (FilterPresetEntity) -> Unit,
     onDeletePreset: (Long) -> Unit,
@@ -108,19 +122,9 @@ fun TrenchesScreen(
     onTriggerSync: () -> Unit
 ) {
     val listState = rememberLazyListState()
-    var filtersExpanded by remember { mutableStateOf(false) }
+    var showFilterStudio by remember { mutableStateOf(false) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
-
-    var minMcText by remember(selectedCategory, filterState.minMcapUsd) {
-        mutableStateOf(filterState.minMcapUsd?.toLong()?.toString().orEmpty())
-    }
-    var maxMcText by remember(selectedCategory, filterState.maxMcapUsd) {
-        mutableStateOf(filterState.maxMcapUsd?.toLong()?.toString().orEmpty())
-    }
-    var minVolText by remember(selectedCategory, filterState.minVolumeSol) {
-        mutableStateOf(filterState.minVolumeSol?.toString().orEmpty())
-    }
 
     LaunchedEffect(scrollResetCounter, selectedCategory) {
         listState.scrollToItem(0)
@@ -129,6 +133,7 @@ fun TrenchesScreen(
     val categoryPresets = remember(presets, selectedCategory) {
         presets.filter { it.category == selectedCategory.key }
     }
+    val activeFilterCount = remember(filterState) { filterState.activeFilterCount() }
 
     LazyColumn(
         state = listState,
@@ -138,14 +143,18 @@ fun TrenchesScreen(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 3-Category Segmented Switcher
-        item(key = "category_switcher") {
+        // 1. Cyber-Glass 3-Category Pulse Switcher
+        item(key = "category_switcher", contentType = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(BravexoGlassFill)
-                    .border(1.dp, BravexoGlassBorder, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xD4071226))
+                    .border(
+                        1.dp,
+                        Brush.horizontalGradient(listOf(BravexoBrandBlue.copy(alpha = 0.55f), BravexoBrandTeal.copy(alpha = 0.55f))),
+                        RoundedCornerShape(16.dp)
+                    )
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -156,20 +165,31 @@ fun TrenchesScreen(
                         TrenchesCategory.ALMOST_BONDED -> Icons.Rounded.RocketLaunch
                         TrenchesCategory.MIGRATED -> Icons.Rounded.Verified
                     }
+                    val accent = when (cat) {
+                        TrenchesCategory.NEW_PAIRS -> BravexoBrandTeal
+                        TrenchesCategory.ALMOST_BONDED -> BravexoWarnAmber
+                        TrenchesCategory.MIGRATED -> BravexoBuyGreen
+                    }
                     val label = when (cat) {
                         TrenchesCategory.NEW_PAIRS -> "New Pairs"
-                        TrenchesCategory.ALMOST_BONDED -> "Bonded 65%+"
+                        TrenchesCategory.ALMOST_BONDED -> "Final 65%+"
                         TrenchesCategory.MIGRATED -> "Migrated"
                     }
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) BravexoIcePrimary.copy(alpha = 0.22f) else BravexoBgDeep.copy(alpha = 0.35f))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (selected) Brush.horizontalGradient(
+                                    listOf(accent.copy(alpha = 0.28f), BravexoBrandBlue.copy(alpha = 0.22f))
+                                ) else Brush.horizontalGradient(
+                                    listOf(Color.Transparent, Color.Transparent)
+                                )
+                            )
                             .border(
-                                width = 0.8.dp,
-                                color = if (selected) BravexoIcePrimary else BravexoGlassBorder.copy(alpha = 0.35f),
-                                shape = RoundedCornerShape(10.dp)
+                                width = 0.9.dp,
+                                color = if (selected) accent.copy(alpha = 0.85f) else Color.Transparent,
+                                shape = RoundedCornerShape(12.dp)
                             )
                             .clickable { onCategorySelected(cat) }
                             .padding(vertical = 9.dp, horizontal = 4.dp)
@@ -180,7 +200,7 @@ fun TrenchesScreen(
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = if (selected) BravexoIceLight else BravexoTextMuted,
+                            tint = if (selected) accent else BravexoTextMuted,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -188,7 +208,8 @@ fun TrenchesScreen(
                             text = label,
                             style = MaterialTheme.typography.labelMedium,
                             fontSize = 11.sp,
-                            color = if (selected) BravexoIceLight else BravexoTextSecondary,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) BravexoTextPrimary else BravexoTextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -197,12 +218,72 @@ fun TrenchesScreen(
             }
         }
 
-        // Compact Search + Filter Toggle Bar
-        item(key = "filter_bar") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 2. Multi-Launchpad Live Selector Strip (Pump.fun, LetsBonk, LaunchLab, Meteora DBC, Moonshot, Believe, Boop, DEX)
+        item(key = "launchpad_strip", contentType = "launchpads") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LaunchpadFilter.entries.forEach { lp ->
+                    val isAll = lp == LaunchpadFilter.ALL
+                    val selected = if (isAll) {
+                        filterState.selectedLaunchpads.isEmpty()
+                    } else {
+                        lp.key in filterState.selectedLaunchpads
+                    }
+                    val accent = if (isAll) BravexoBrandTeal else launchpadAccentColor(lp.key)
+                    val count = launchpadCounts[lp.key] ?: 0
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(if (selected) accent.copy(alpha = 0.22f) else BravexoGlassFill)
+                            .border(
+                                width = 0.95.dp,
+                                color = if (selected) accent else BravexoGlassBorder,
+                                shape = RoundedCornerShape(11.dp)
+                            )
+                            .clickable { onToggleLaunchpad(lp) }
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                            .testTag("launchpad_chip_${lp.key}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                        Text(
+                            text = if (isAll) "All" else lp.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) BravexoTextPrimary else BravexoTextSecondary
+                        )
+                        if (count > 0) {
+                            Text(
+                                text = "$count",
+                                style = MonoMetricSmall,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Search + Pro Filter Studio Trigger + Quick Sort Pill
+        item(key = "filter_bar", contentType = "filter_bar") {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedTextField(
@@ -213,16 +294,18 @@ fun TrenchesScreen(
                             .testTag("trenches_search_input"),
                         placeholder = {
                             Text(
-                                text = "Szukaj ticker, nazwe lub mint...",
+                                text = "Szukaj ticker, nazwe, mint...",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = BravexoTextMuted
+                                color = BravexoTextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = null,
-                                tint = BravexoIcePrimary,
+                                tint = BravexoBrandTeal,
                                 modifier = Modifier.size(18.dp)
                             )
                         },
@@ -230,56 +313,109 @@ fun TrenchesScreen(
                             if (filterState.searchQuery.isNotEmpty()) {
                                 IconButton(
                                     onClick = { onFilterChanged { it.copy(searchQuery = "") } },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(30.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Wyczysc wyszukiwanie",
+                                        contentDescription = "Wyczysc",
                                         tint = BravexoTextMuted,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }
                         },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = BravexoTextPrimary),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(13.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BravexoIcePrimary,
+                            focusedBorderColor = BravexoBrandTeal,
                             unfocusedBorderColor = BravexoGlassBorder,
                             focusedContainerColor = BravexoGlassFill,
                             unfocusedContainerColor = BravexoGlassFill
                         )
                     )
 
-                    val hasActiveNumericFilter = filterState.minMcapUsd != null ||
-                        filterState.maxMcapUsd != null ||
-                        filterState.minVolumeSol != null
-
+                    // Quick Sort Cycler
                     Surface(
-                        onClick = { filtersExpanded = !filtersExpanded },
+                        onClick = {
+                            val entries = TrenchesSortMode.entries
+                            val next = entries[(entries.indexOf(filterState.sortMode) + 1) % entries.size]
+                            onFilterChanged { it.copy(sortMode = next) }
+                        },
+                        modifier = Modifier
+                            .height(52.dp)
+                            .testTag("trenches_quick_sort"),
+                        shape = RoundedCornerShape(13.dp),
+                        color = if (filterState.sortMode != TrenchesSortMode.DEFAULT) BravexoBrandBlue.copy(alpha = 0.22f) else BravexoGlassFill,
+                        border = BorderStroke(
+                            1.dp,
+                            if (filterState.sortMode != TrenchesSortMode.DEFAULT) BravexoBrandBlue else BravexoGlassBorder
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SwapVert,
+                                contentDescription = "Sortuj",
+                                tint = BravexoIceLight,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = if (filterState.sortMode == TrenchesSortMode.DEFAULT) "Sort" else filterState.sortMode.label.take(6),
+                                style = MonoMetricSmall,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BravexoTextPrimary
+                            )
+                        }
+                    }
+
+                    // Pro Filter Studio Button with Active Badge
+                    Surface(
+                        onClick = { showFilterStudio = true },
                         modifier = Modifier
                             .size(52.dp)
                             .testTag("trenches_filter_toggle"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (filtersExpanded || hasActiveNumericFilter) BravexoIcePrimary.copy(alpha = 0.2f) else BravexoGlassFill,
+                        shape = RoundedCornerShape(13.dp),
+                        color = if (activeFilterCount > 0) BravexoBrandTeal.copy(alpha = 0.24f) else BravexoGlassFill,
                         border = BorderStroke(
                             1.dp,
-                            if (filtersExpanded || hasActiveNumericFilter) BravexoIcePrimary else BravexoGlassBorder
+                            if (activeFilterCount > 0) BravexoBrandTeal else BravexoGlassBorderBright
                         )
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.FilterList,
-                                contentDescription = "Filtry kategorii",
-                                tint = if (filtersExpanded || hasActiveNumericFilter) BravexoIceLight else BravexoTextSecondary,
-                                modifier = Modifier.size(22.dp)
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Otworz Pro Filter Studio",
+                                tint = if (activeFilterCount > 0) BravexoBrandTeal else BravexoIceLight,
+                                modifier = Modifier.size(21.dp)
                             )
+                            if (activeFilterCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 4.dp, end = 4.dp)
+                                        .clip(CircleShape)
+                                        .background(BravexoBrandTeal)
+                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = "$activeFilterCount",
+                                        style = MonoMetricSmall,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = BravexoBgDeep
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                // Saved Filter Presets Row (Room persisted)
+                // Quick Saved Filter Presets Row (Room persisted)
                 if (categoryPresets.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -291,28 +427,29 @@ fun TrenchesScreen(
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = BravexoGlassFillElevated,
-                                border = BorderStroke(0.8.dp, BravexoGlassBorderBright)
+                                border = BorderStroke(0.8.dp, BravexoBrandTeal.copy(alpha = 0.45f))
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .clickable { onApplyPreset(preset) }
-                                        .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                                        .padding(start = 9.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = preset.name,
                                         style = MaterialTheme.typography.labelMedium,
+                                        fontSize = 11.sp,
                                         color = BravexoIceLight
                                     )
                                     IconButton(
                                         onClick = { onDeletePreset(preset.id) },
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(20.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
                                             contentDescription = "Usun preset",
                                             tint = BravexoTextMuted,
-                                            modifier = Modifier.size(13.dp)
+                                            modifier = Modifier.size(12.dp)
                                         )
                                     }
                                 }
@@ -320,95 +457,12 @@ fun TrenchesScreen(
                         }
                     }
                 }
-
-                // Expandable Independent Category Filter Panel
-                AnimatedVisibility(visible = filtersExpanded) {
-                    GlassCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 14.dp,
-                        contentPadding = 12.dp
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Filtry: ${selectedCategory.label}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = BravexoIceLight
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                TextButton(
-                                    onClick = {
-                                        minMcText = ""
-                                        maxMcText = ""
-                                        minVolText = ""
-                                        onFilterChanged { CategoryFilterState() }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text("Reset", fontSize = 11.sp, color = BravexoTextSecondary)
-                                }
-                                TextButton(
-                                    onClick = { showSavePresetDialog = true },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.testTag("save_filter_preset_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.BookmarkAdd,
-                                        contentDescription = null,
-                                        tint = BravexoIcePrimary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Zapisz preset", fontSize = 11.sp, color = BravexoIcePrimary)
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CompactNumericField(
-                                label = "Min MC ($)",
-                                value = minMcText,
-                                onValueChange = { txt ->
-                                    minMcText = txt
-                                    onFilterChanged { it.copy(minMcapUsd = BondingCurveMath.parseNumericInput(txt)) }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            CompactNumericField(
-                                label = "Max MC ($)",
-                                value = maxMcText,
-                                onValueChange = { txt ->
-                                    maxMcText = txt
-                                    onFilterChanged { it.copy(maxMcapUsd = BondingCurveMath.parseNumericInput(txt)) }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            CompactNumericField(
-                                label = "Min Vol (SOL)",
-                                value = minVolText,
-                                onValueChange = { txt ->
-                                    minVolText = txt
-                                    onFilterChanged { it.copy(minVolumeSol = BondingCurveMath.parseNumericInput(txt)) }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
             }
         }
 
-        // Empty / Syncing State
+        // 4. Empty / Syncing State or Live Token Feed
         if (tokens.isEmpty()) {
-            item(key = "empty_trenches") {
+            item(key = "empty_trenches", contentType = "empty") {
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = 24.dp
@@ -419,19 +473,19 @@ fun TrenchesScreen(
                     ) {
                         if (isSyncing) {
                             CircularProgressIndicator(
-                                color = BravexoIcePrimary,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(30.dp)
+                                color = BravexoBrandTeal,
+                                strokeWidth = 2.6.dp,
+                                modifier = Modifier.size(32.dp)
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "Laczenie ze strumieniem live Pump.fun...",
+                                text = "Laczenie ze strumieniem live Solana...",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = BravexoTextPrimary
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Nowe pary i transakcje pojawia sie automatycznie bez symulacji.",
+                                text = "Pump.fun, LetsBonk, LaunchLab, Meteora DBC, Moonshot — 100% realne dane.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = BravexoTextSecondary
                             )
@@ -443,32 +497,65 @@ fun TrenchesScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Zmien kryteria filtrowania lub odswiez indeks Pump.fun.",
+                                text = "Poluzuj kryteria w Pro Filter Studio lub odswiez indeks multi-launchpad.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = BravexoTextSecondary
                             )
                             Spacer(modifier = Modifier.height(12.dp))
-                            OutlinedButton(
-                                onClick = onTriggerSync,
-                                border = BorderStroke(1.dp, BravexoIcePrimary),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text("Odswiez indeks live", color = BravexoIceLight, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (activeFilterCount > 0) {
+                                    OutlinedButton(
+                                        onClick = { onFilterChanged { CategoryFilterState() } },
+                                        border = BorderStroke(1.dp, BravexoSellRose.copy(alpha = 0.6f)),
+                                        shape = RoundedCornerShape(11.dp)
+                                    ) {
+                                        Text("Resetuj filtry", color = BravexoSellRose, fontSize = 12.sp)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = onTriggerSync,
+                                    border = BorderStroke(1.dp, BravexoBrandTeal),
+                                    shape = RoundedCornerShape(11.dp)
+                                ) {
+                                    Text("Odswiez live", color = BravexoBrandTeal, fontSize = 12.sp)
+                                }
                             }
                         }
                     }
                 }
             }
         } else {
-            items(items = tokens, key = { it.mint }) { token ->
+            items(
+                items = tokens,
+                key = { it.mint },
+                contentType = { "token_card" }
+            ) { token ->
                 TrenchesTokenCard(
                     token = token,
                     quickBuySol = quickBuySol,
+                    solPriceUsd = solPriceUsd,
+                    displayCurrency = displayCurrency,
                     onOpenChart = { onOpenChart(token) },
                     onQuickBuy = { onQuickBuy(token) }
                 )
             }
         }
+    }
+
+    if (showFilterStudio) {
+        ProFilterStudioSheet(
+            category = selectedCategory,
+            currentFilter = filterState,
+            presets = categoryPresets,
+            onApplyFilter = { next -> onFilterChanged { next } },
+            onSavePresetClick = { draft ->
+                onFilterChanged { draft }
+                showSavePresetDialog = true
+            },
+            onApplyPreset = onApplyPreset,
+            onDeletePreset = onDeletePreset,
+            onDismiss = { showFilterStudio = false }
+        )
     }
 
     if (showSavePresetDialog) {
@@ -483,7 +570,7 @@ fun TrenchesScreen(
                     label = { Text("Nazwa presetu") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BravexoIcePrimary,
+                        focusedBorderColor = BravexoBrandTeal,
                         unfocusedBorderColor = BravexoGlassBorder,
                         focusedTextColor = BravexoTextPrimary,
                         unfocusedTextColor = BravexoTextPrimary
@@ -499,9 +586,9 @@ fun TrenchesScreen(
                             showSavePresetDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = BravexoIcePrimary, contentColor = BravexoBgDeep)
+                    colors = ButtonDefaults.buttonColors(containerColor = BravexoBrandTeal, contentColor = BravexoBgDeep)
                 ) {
-                    Text("Zapisz")
+                    Text("Zapisz", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -514,127 +601,206 @@ fun TrenchesScreen(
 }
 
 @Composable
-private fun CompactNumericField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier,
-        label = { Text(label, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        textStyle = MonoMetricSmall.copy(color = BravexoTextPrimary),
-        shape = RoundedCornerShape(10.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = BravexoIcePrimary,
-            unfocusedBorderColor = BravexoGlassBorder,
-            focusedContainerColor = BravexoMidnight,
-            unfocusedContainerColor = BravexoMidnight
-        )
-    )
-}
-
-@Composable
 fun TrenchesTokenCard(
     token: TokenEntity,
     quickBuySol: Double,
+    solPriceUsd: Double = 180.0,
+    displayCurrency: DisplayCurrency = DisplayCurrency.SOL,
     onOpenChart: () -> Unit,
     onQuickBuy: () -> Unit
 ) {
-    val qbLabel = if (quickBuySol >= 1.0) "${quickBuySol.toInt()} SOL" else "$quickBuySol SOL"
+    val qbLabel = if (displayCurrency == DisplayCurrency.USD) {
+        BravexoFormat.formatUsdCompact(quickBuySol * solPriceUsd)
+    } else {
+        if (quickBuySol >= 1.0) "${quickBuySol.toInt()} SOL" else "$quickBuySol SOL"
+    }
+    val volLabel = if (displayCurrency == DisplayCurrency.USD) {
+        val volUsd = if (token.volume24hUsd > 0.0) token.volume24hUsd else token.volumeSol * solPriceUsd
+        "V ${BravexoFormat.formatUsdCompact(volUsd)}"
+    } else {
+        "V ${String.format(Locale.US, "%.1f", token.volumeSol)} SOL"
+    }
+    val lpAccent = launchpadAccentColor(token.launchpad)
+    val totalTxns = token.buyCount + token.sellCount
+    val buyRatio = if (totalTxns > 0) (token.buyCount.toFloat() / totalTxns.toFloat()).coerceIn(0.08f, 0.92f) else 0.5f
 
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpenChart)
             .testTag("token_card_${token.symbol}"),
-        cornerRadius = 16.dp,
-        borderColor = if (token.isMigrated) BravexoBuyGreen.copy(alpha = 0.35f)
-        else if (token.bondingCurveProgress >= 65.0) BravexoWarnAmber.copy(alpha = 0.42f)
-        else BravexoGlassBorder,
+        cornerRadius = 18.dp,
+        borderColor = when {
+            token.isMigrated -> BravexoBuyGreen.copy(alpha = 0.42f)
+            token.bondingCurveProgress >= 65.0 -> BravexoWarnAmber.copy(alpha = 0.48f)
+            else -> lpAccent.copy(alpha = 0.34f)
+        },
         contentPadding = 12.dp
     ) {
+        // Row 1: Circular Ring Avatar + Ticker / Launchpad / Socials + MCap / Volume
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TokenAvatar(
+            CircularCurveTokenAvatar(
                 imageUri = token.imageUri,
                 symbol = token.symbol,
-                size = 44.dp
+                launchpad = token.launchpad,
+                progressPercent = token.bondingCurveProgress,
+                isMigrated = token.isMigrated,
+                size = 50.dp
             )
             Spacer(modifier = Modifier.width(10.dp))
+
             Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = token.symbol,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = BravexoTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    LaunchpadBadge(launchpadKey = token.launchpad)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(BravexoMidnight)
+                            .border(0.6.dp, BravexoGlassBorder, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = BravexoFormat.formatAge(token.createdAtMillis),
+                            style = MonoMetricSmall,
+                            fontSize = 9.5.sp,
+                            color = BravexoBrandTeal
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = token.symbol,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = BravexoTextPrimary,
+                        text = token.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BravexoTextSecondary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = BravexoMidnight,
-                        border = BorderStroke(0.6.dp, BravexoGlassBorder)
-                    ) {
-                        Text(
-                            text = BravexoFormat.formatAge(token.createdAtMillis),
-                            style = MonoMetricSmall,
-                            fontSize = 10.sp,
-                            color = BravexoIceLight,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
-                    if (token.isMigrated) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = BravexoBuyGreenDim
-                        ) {
-                            Text(
-                                text = "DEX",
-                                style = MonoMetricSmall,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BravexoBuyGreen,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
+                    SocialAndAuditStrip(
+                        twitter = token.twitter,
+                        website = token.website,
+                        telegram = token.telegram,
+                        mintAuthDisabled = token.mintAuthDisabled,
+                        freezeAuthDisabled = token.freezeAuthDisabled,
+                        isVerified = token.isVerified
+                    )
                 }
-                Text(
-                    text = token.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = BravexoTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
+
+            Spacer(modifier = Modifier.width(6.dp))
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = BravexoFormat.formatUsdCompact(token.marketCapUsd),
                     style = MonoMetricMedium,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     color = BravexoTextPrimary
                 )
                 Text(
-                    text = "Vol ${String.format(Locale.US, "%.1f", token.volumeSol)} SOL",
+                    text = volLabel,
                     style = MonoMetricSmall,
-                    color = BravexoTextSecondary
+                    fontSize = 10.sp,
+                    color = BravexoIceLight
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(9.dp))
 
-        // Bonding Curve Progress Row
+        // Row 2: Pro On-Chain Telemetry Strip (Liquidity, Holders, Top10%, Organic, Txns B/S)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0x99050D1E))
+                .border(0.6.dp, BravexoGlassBorder.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(Icons.Rounded.WaterDrop, contentDescription = null, tint = BravexoBrandBlue, modifier = Modifier.size(11.dp))
+                Text(
+                    text = if (token.liquidityUsd > 0.0) BravexoFormat.formatUsdCompact(token.liquidityUsd) else "-",
+                    style = MonoMetricSmall,
+                    fontSize = 9.5.sp,
+                    color = BravexoTextSecondary
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(Icons.Rounded.Group, contentDescription = null, tint = BravexoBrandTeal, modifier = Modifier.size(11.dp))
+                Text(
+                    text = if (token.holderCount > 0) BravexoFormat.formatCountCompact(token.holderCount) else "-",
+                    style = MonoMetricSmall,
+                    fontSize = 9.5.sp,
+                    color = BravexoTextSecondary
+                )
+            }
+            if (token.topHoldersPercent > 0.0) {
+                val topColor = if (token.topHoldersPercent > 30.0) BravexoSellRose else BravexoBuyGreen
+                Text(
+                    text = "T10 ${String.format(Locale.US, "%.0f", token.topHoldersPercent)}%",
+                    style = MonoMetricSmall,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = topColor
+                )
+            }
+            if (token.organicScore > 0.0) {
+                Text(
+                    text = "ORG ${token.organicScore.toInt()}",
+                    style = MonoMetricSmall,
+                    fontSize = 9.5.sp,
+                    color = BravexoIceLight
+                )
+            }
+            // Mini Buy / Sell Pressure Bar
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "${token.buyCount}/${token.sellCount}",
+                    style = MonoMetricSmall,
+                    fontSize = 9.sp,
+                    color = BravexoTextMuted
+                )
+                Box(
+                    modifier = Modifier
+                        .width(30.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(BravexoSellRose.copy(alpha = 0.7f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(buyRatio)
+                            .height(4.dp)
+                            .background(BravexoBuyGreen)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Row 3: Bonding Curve Progress Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -646,18 +812,21 @@ fun TrenchesTokenCard(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = if (token.isMigrated) "100% MIGRATED" else "${String.format(Locale.US, "%.1f", token.bondingCurveProgress)}%",
+                text = if (token.isMigrated) "MIGRATED" else "${String.format(Locale.US, "%.1f", token.bondingCurveProgress)}%",
                 style = MonoMetricSmall,
-                fontSize = 10.sp,
-                color = if (token.isMigrated) BravexoBuyGreen
-                else if (token.bondingCurveProgress >= 65.0) BravexoWarnAmber
-                else BravexoIceLight
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = when {
+                    token.isMigrated -> BravexoBuyGreen
+                    token.bondingCurveProgress >= 65.0 -> BravexoWarnAmber
+                    else -> BravexoBrandTeal
+                }
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(9.dp))
 
-        // Action Buttons: Chart & Quick Buy
+        // Row 4: Tactile Chart & Neon Quick Buy Buttons
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -667,7 +836,7 @@ fun TrenchesTokenCard(
                 modifier = Modifier
                     .weight(1f)
                     .height(38.dp),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(1.dp, BravexoGlassBorderBright),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
             ) {
@@ -681,25 +850,38 @@ fun TrenchesTokenCard(
                 Text("Chart", color = BravexoIceLight, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
 
-            Button(
-                onClick = onQuickBuy,
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(38.dp),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BravexoBuyGreen,
-                    contentColor = BravexoBgDeep
-                ),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(BravexoBuyGreen, BravexoBrandTeal)
+                        )
+                    )
+                    .clickable(onClick = onQuickBuy),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Buy $qbLabel", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = BravexoBgDeep,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Buy $qbLabel",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = BravexoBgDeep,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

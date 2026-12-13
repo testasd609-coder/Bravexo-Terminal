@@ -9,10 +9,125 @@ enum class AppTab {
     PROFILE
 }
 
+enum class TradingSimulatorMode(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val isAvailable: Boolean
+) {
+    MEMECOIN_PUMPFUN(
+        key = "MEMECOIN_PUMPFUN",
+        title = "Memecoin Trading",
+        subtitle = "pumpfun based",
+        isAvailable = true
+    ),
+    NORMAL_TRADING(
+        key = "NORMAL_TRADING",
+        title = "Normal Trading",
+        subtitle = "Spot / Futures / Classic Markets",
+        isAvailable = false
+    )
+}
+
+enum class DisplayCurrency(val key: String, val label: String, val shortBadge: String) {
+    SOL("SOL", "SOL", "SOL"),
+    USD("USD", "USD ($)", "$");
+
+    companion object {
+        fun fromKey(key: String?): DisplayCurrency =
+            if (key.equals("USD", ignoreCase = true)) USD else SOL
+    }
+}
+
+enum class AccountRole(val key: String, val label: String) {
+    ADMIN("ADMIN", "Administrator"),
+    USER("USER", "Trader");
+
+    companion object {
+        fun fromKey(key: String?): AccountRole =
+            if (key.equals("ADMIN", ignoreCase = true)) ADMIN else USER
+    }
+}
+
+enum class SwapAssetKind {
+    SOL,
+    USDC,
+    TOKEN
+}
+
+data class SwapAssetOption(
+    val id: String, // "SOL", "USDC", or token mint
+    val symbol: String,
+    val name: String,
+    val kind: SwapAssetKind,
+    val balance: Double,
+    val priceUsd: Double,
+    val imageUri: String = ""
+)
+
+data class SwapQuotePreview(
+    val inputAmount: Double,
+    val outputAmount: Double,
+    val rateLabel: String,
+    val feeUsd: Double,
+    val inputValueUsd: Double,
+    val outputValueUsd: Double
+)
+
 enum class TrenchesCategory(val key: String, val label: String) {
     NEW_PAIRS("NEW_PAIRS", "New Pairs"),
-    ALMOST_BONDED("ALMOST_BONDED", "Almost Bonded"),
+    ALMOST_BONDED("ALMOST_BONDED", "Final Stretch"),
     MIGRATED("MIGRATED", "Migrated")
+}
+
+enum class LaunchpadFilter(
+    val key: String,
+    val label: String,
+    val shortTag: String
+) {
+    ALL("ALL", "All Launchpads", "ALL"),
+    PUMP_FUN("pump.fun", "Pump.fun", "PUMP"),
+    LETSBONK("letsbonk", "LetsBonk", "BONK"),
+    LAUNCHLAB("launchlab", "LaunchLab", "LAB"),
+    METEORA_DBC("meteora_dbc", "Meteora DBC", "DBC"),
+    MOONSHOT("moonshot", "Moonshot", "MOON"),
+    BELIEVE("believe", "Believe", "BLV"),
+    BOOP("boop", "Boop / Other", "BOOP"),
+    DEX("dex", "Raydium / DEX", "DEX");
+
+    companion object {
+        fun fromKey(key: String): LaunchpadFilter {
+            val normalized = key.lowercase().trim()
+            return entries.firstOrNull { it.key.equals(normalized, ignoreCase = true) } ?: DEX
+        }
+
+        fun normalizeRaw(rawLaunchpad: String, mint: String = "", dexId: String = ""): String {
+            val lp = rawLaunchpad.lowercase().trim()
+            val dex = dexId.lowercase().trim()
+            return when {
+                lp.contains("pump") || dex.contains("pump") -> PUMP_FUN.key
+                lp.contains("bonk") || mint.endsWith("bonk", ignoreCase = true) -> LETSBONK.key
+                lp.contains("launchlab") || dex.contains("launchlab") -> LAUNCHLAB.key
+                lp.contains("met-dbc") || lp.contains("dbc") || lp.contains("meteora") || dex.contains("meteora") -> METEORA_DBC.key
+                lp.contains("moonshot") || lp.contains("moonit") || dex.contains("moonshot") -> MOONSHOT.key
+                lp.contains("believe") -> BELIEVE.key
+                lp.contains("boop") || lp.contains("stonk") || lp.contains("metadao") || lp.contains("ember") || lp.contains("jup-studio") -> BOOP.key
+                mint.endsWith("pump") -> PUMP_FUN.key
+                else -> DEX.key
+            }
+        }
+    }
+}
+
+enum class TrenchesSortMode(val key: String, val label: String) {
+    DEFAULT("DEFAULT", "Default"),
+    NEWEST("NEWEST", "Newest"),
+    MCAP("MCAP", "Market Cap"),
+    VOLUME("VOLUME", "Volume"),
+    CURVE("CURVE", "Curve %"),
+    HOLDERS("HOLDERS", "Holders"),
+    ACTIVE("ACTIVE", "Most Active"),
+    ORGANIC("ORGANIC", "Organic")
 }
 
 enum class ChartTimeframe(val label: String, val seconds: Long, val pumpTimeframe: Int) {
@@ -105,11 +220,49 @@ data class OhlcvCandle(
 )
 
 data class CategoryFilterState(
+    val selectedLaunchpads: Set<String> = emptySet(), // empty = ALL launchpads
     val searchQuery: String = "",
+    val excludeKeywords: String = "",
     val minMcapUsd: Double? = null,
     val maxMcapUsd: Double? = null,
-    val minVolumeSol: Double? = null
-)
+    val minVolumeSol: Double? = null,
+    val maxVolumeSol: Double? = null,
+    val minLiquidityUsd: Double? = null,
+    val minHolders: Int? = null,
+    val maxTopHoldersPct: Double? = null,
+    val minCurvePct: Double? = null,
+    val maxCurvePct: Double? = null,
+    val maxAgeMinutes: Int? = null,
+    val minTxns: Int? = null,
+    val requireTwitter: Boolean = false,
+    val requireWebsite: Boolean = false,
+    val requireTelegram: Boolean = false,
+    val requireAnySocial: Boolean = false,
+    val requireSafeAudit: Boolean = false,
+    val sortMode: TrenchesSortMode = TrenchesSortMode.DEFAULT
+) {
+    fun activeFilterCount(): Int {
+        var count = 0
+        if (selectedLaunchpads.isNotEmpty()) count++
+        if (searchQuery.isNotBlank()) count++
+        if (excludeKeywords.isNotBlank()) count++
+        if (minMcapUsd != null || maxMcapUsd != null) count++
+        if (minVolumeSol != null || maxVolumeSol != null) count++
+        if (minLiquidityUsd != null) count++
+        if (minHolders != null) count++
+        if (maxTopHoldersPct != null) count++
+        if (minCurvePct != null || maxCurvePct != null) count++
+        if (maxAgeMinutes != null) count++
+        if (minTxns != null) count++
+        if (requireTwitter) count++
+        if (requireWebsite) count++
+        if (requireTelegram) count++
+        if (requireAnySocial) count++
+        if (requireSafeAudit) count++
+        if (sortMode != TrenchesSortMode.DEFAULT) count++
+        return count
+    }
+}
 
 data class RiskMomentumMetrics(
     val buyVolume1mSol: Double = 0.0,

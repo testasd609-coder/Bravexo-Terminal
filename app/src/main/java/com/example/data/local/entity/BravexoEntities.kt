@@ -10,7 +10,8 @@ import androidx.room.PrimaryKey
         Index(value = ["createdAtMillis"]),
         Index(value = ["marketCapUsd"]),
         Index(value = ["lastTradeAtMillis"]),
-        Index(value = ["isMigrated"])
+        Index(value = ["isMigrated"]),
+        Index(value = ["launchpad"])
     ]
 )
 data class TokenEntity(
@@ -40,13 +41,24 @@ data class TokenEntity(
     val website: String = "",
     val telegram: String = "",
     val source: String = "pumpportal",
-    val indexedAtMillis: Long = System.currentTimeMillis()
+    val indexedAtMillis: Long = System.currentTimeMillis(),
+    // Multi-launchpad & Pro On-Chain Audit Telemetry (v2)
+    val launchpad: String = "pump.fun",
+    val liquidityUsd: Double = 0.0,
+    val holderCount: Int = 0,
+    val topHoldersPercent: Double = 0.0,
+    val organicScore: Double = 0.0,
+    val mintAuthDisabled: Boolean = true,
+    val freezeAuthDisabled: Boolean = true,
+    val isVerified: Boolean = false
 )
 
 @Entity(tableName = "wallet_state")
 data class WalletStateEntity(
     @PrimaryKey val id: Int = 1,
     val solBalance: Double = 10.0,
+    val usdcBalance: Double = 0.0,
+    val displayCurrency: String = "SOL",
     val initialSolBalance: Double = 10.0,
     val totalTopUpsSol: Double = 0.0,
     val realizedPnlSol: Double = 0.0,
@@ -128,7 +140,24 @@ data class FilterPresetEntity(
     val minMcapUsd: Double? = null,
     val maxMcapUsd: Double? = null,
     val minVolumeSol: Double? = null,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    // Extended Pro Filter Preset fields (v2)
+    val launchpadsCsv: String = "",
+    val excludeKeywords: String = "",
+    val maxVolumeSol: Double? = null,
+    val minLiquidityUsd: Double? = null,
+    val minHolders: Int? = null,
+    val maxTopHoldersPct: Double? = null,
+    val minCurvePct: Double? = null,
+    val maxCurvePct: Double? = null,
+    val maxAgeMinutes: Int? = null,
+    val minTxns: Int? = null,
+    val requireTwitter: Boolean = false,
+    val requireWebsite: Boolean = false,
+    val requireTelegram: Boolean = false,
+    val requireAnySocial: Boolean = false,
+    val requireSafeAudit: Boolean = false,
+    val sortMode: String = "DEFAULT"
 )
 
 @Entity(
@@ -149,8 +178,43 @@ data class ProfileEntity(
     @PrimaryKey val id: Int = 1,
     val displayName: String = "Bravexo Trader",
     val handle: String = "@bravexo_trader",
-    val bio: String = "Paper trading memecoinow z danymi live z Pump.fun.",
+    val bio: String = "Paper trading memecoinow z danymi live z Pump.fun i Solana DEX.",
     val avatarUri: String = "",
     val xp: Long = 0L,
     val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "auth_accounts",
+    indices = [
+        Index(value = ["username"], unique = true),
+        Index(value = ["email"], unique = true)
+    ]
+)
+data class AuthAccountEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val username: String,
+    val email: String,
+    val passwordHash: String = "",
+    val passwordSalt: String = "",
+    val role: String = "USER", // "ADMIN" or "USER"
+    val isActive: Boolean = true,
+    val isSessionActive: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis()
+) {
+    val isAdmin: Boolean get() = role.equals("ADMIN", ignoreCase = true)
+    val hasPasswordConfigured: Boolean get() = passwordHash.isNotBlank() && passwordSalt.isNotBlank()
+}
+
+@Entity(
+    tableName = "access_requests",
+    indices = [Index(value = ["createdAtMillis"])]
+)
+data class AccessRequestEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val requestedUsername: String,
+    val email: String,
+    val note: String = "",
+    val deliveryStatus: String = "SENT_AUTO", // SENT_AUTO, QUEUED_LOCAL, APPROVED, REJECTED
+    val createdAtMillis: Long = System.currentTimeMillis()
 )

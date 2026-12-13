@@ -2,7 +2,9 @@ package com.example.data.repository
 
 import com.example.data.local.BravexoDatabase
 import com.example.data.local.dao.DatabaseStatsSnapshot
+import com.example.data.local.entity.AccessRequestEntity
 import com.example.data.local.entity.ActionLogEntity
+import com.example.data.local.entity.AuthAccountEntity
 import com.example.data.local.entity.CalloutEntity
 import com.example.data.local.entity.FilterPresetEntity
 import com.example.data.local.entity.PositionEntity
@@ -10,16 +12,22 @@ import com.example.data.local.entity.ProfileEntity
 import com.example.data.local.entity.TokenEntity
 import com.example.data.local.entity.TradeFillEntity
 import com.example.data.local.entity.WalletStateEntity
+import com.example.data.remote.AccessRequestMailer
 import com.example.data.remote.PumpMarketApiClient
 import com.example.data.remote.PumpPortalEvent
 import com.example.data.remote.PumpPortalWebSocketClient
 import com.example.domain.math.BondingCurveMath
+import com.example.domain.model.AccountRole
+import com.example.domain.model.CategoryFilterState
 import com.example.domain.model.ChartTimeframe
 import com.example.domain.model.ClipTier
+import com.example.domain.model.DisplayCurrency
+import com.example.domain.model.LaunchpadFilter
 import com.example.domain.model.LiveMarketTrade
 import com.example.domain.model.OhlcvCandle
 import com.example.domain.model.RiskMomentumMetrics
 import com.example.domain.model.WsConnectionState
+import com.example.util.BravexoAuthSecurity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,10 +50,43 @@ sealed class TradeExecutionResult {
     data class Error(val message: String) : TradeExecutionResult()
 }
 
+sealed class AuthActionResult {
+    data class Success(val account: AuthAccountEntity, val message: String) : AuthActionResult()
+    data class Error(val message: String) : AuthActionResult()
+}
+
+data class AccessRequestSubmitResult(
+    val success: Boolean,
+    val deliveredAutomatically: Boolean,
+    val message: String
+)
+
+sealed class SwapExecutionResult {
+    data class Success(val summary: String) : SwapExecutionResult()
+    data class Error(val message: String) : SwapExecutionResult()
+}
+
+private data class PendingTradeDelta(
+    val mint: String,
+    var marketCapSol: Double,
+    var marketCapUsd: Double,
+    var priceSol: Double,
+    var vSol: Double,
+    var vTokens: Double,
+    var progress: Double,
+    var addTradeSol: Double,
+    var addTradeUsd: Double,
+    var buyInc: Int,
+    var sellInc: Int,
+    var timestamp: Long,
+    var isMigrated: Boolean
+)
+
 /**
  * Single source of truth connecting Room local SQLite DB, live PumpPortal WebSocket,
- * Pump.fun / DexScreener / GeckoTerminal real market APIs, background deep indexer,
- * automatic on-chain callout scanner, and Pump.fun paper trading execution engine.
+ * multi-launchpad Solana APIs (Jupiter v2, DexScreener, GeckoTerminal), background deep indexer,
+ * batched WS write coalescer (for buttery-smooth 60-120fps scrolling), automatic on-chain
+ * callout scanner, and Pump.fun paper trading execution engine.
  */
 class BravexoRepository(
     private val database: BravexoDatabase
@@ -64,6 +105,8 @@ class BravexoRepository(
     private val filterPresetDao = database.filterPresetDao()
     private val actionLogDao = database.actionLogDao()
     private val profileDao = database.profileDao()
+    private val authAccountDao = database.authAccountDao()
+    private val accessRequestDao = database.accessRequestDao()
 
     private val _solPriceUsd = MutableStateFlow(180.0)
     val solPriceUsd: StateFlow<Double> = _solPriceUsd.asStateFlow()
@@ -78,6 +121,10 @@ class BravexoRepository(
 
     private val _lastSyncStatus = MutableStateFlow("Gotowy")
     val lastSyncStatus: StateFlow<String> = _lastSyncStatus.asStateFlow()
+
+    // High-throughput batched WS write buffers (eliminates per-frame Room invalidations -> 60-120fps scrolling!)
+    private val pendingNewTokens = ConcurrentHashMap<String, TokenEntity>()
+    private val pendingTradeDeltas = ConcurrentHashMap<String, PendingTradeDelta>()
 
     // In-memory ring buffer of live market trades per mint (ONLY real on-chain trades, never user paper trades)
     private val liveMarketTradesByMint = ConcurrentHashMap<String, MutableList<LiveMarketTrade>>()
@@ -103,10 +150,14 @@ class BravexoRepository(
     val filterPresets: Flow<List<FilterPresetEntity>> = filterPresetDao.observeAllPresets()
     val actionLogs: Flow<List<ActionLogEntity>> = actionLogDao.observeLogs(300)
     val profile: Flow<ProfileEntity> = profileDao.observeProfile().map { it ?: ProfileEntity() }
+    val activeAccount: Flow<AuthAccountEntity?> = authAccountDao.observeActiveAccount()
+    val allAccounts: Flow<List<AuthAccountEntity>> = authAccountDao.observeAllAccounts()
+    val hasConfiguredAdmin: Flow<Boolean> = authAccountDao.observeConfiguredAdminCount().map { it > 0 }
+    val accessRequests: Flow<List<AccessRequestEntity>> = accessRequestDao.observeAllRequests()
 
-    val newPairs: Flow<List<TokenEntity>> = tokenDao.observeNewPairs(180)
-    val almostBonded: Flow<List<TokenEntity>> = tokenDao.observeAlmostBonded(180)
-    val migratedTokens: Flow<List<TokenEntity>> = tokenDao.observeMigrated(180)
+    val newPairs: Flow<List<TokenEntity>> = tokenDao.observeNewPairs(220)
+    val almostBonded: Flow<List<TokenEntity>> = tokenDao.observeAlmostBonded(220)
+    val migratedTokens: Flow<List<TokenEntity>> = tokenDao.observeMigrated(260)
     val recentTokens: Flow<List<TokenEntity>> = tokenDao.observeRecentTokens(500)
 
     fun observeToken(mint: String): Flow<TokenEntity?> = tokenDao.observeByMint(mint)
@@ -126,6 +177,7 @@ class BravexoRepository(
     fun observeDatabasePage(
         query: String,
         statusFilter: String,
+        launchpadFilter: String,
         maxCreatedAt: Long?,
         minCreatedAt: Long?,
         sortMode: String,
@@ -134,6 +186,7 @@ class BravexoRepository(
     ): Flow<List<TokenEntity>> = tokenDao.queryDatabasePage(
         query = query,
         statusFilter = statusFilter,
+        launchpadFilter = launchpadFilter,
         maxCreatedAt = maxCreatedAt,
         minCreatedAt = minCreatedAt,
         sortMode = sortMode,
@@ -144,11 +197,13 @@ class BravexoRepository(
     fun observeDatabaseCount(
         query: String,
         statusFilter: String,
+        launchpadFilter: String,
         maxCreatedAt: Long?,
         minCreatedAt: Long?
     ): Flow<Int> = tokenDao.countDatabaseMatches(
         query = query,
         statusFilter = statusFilter,
+        launchpadFilter = launchpadFilter,
         maxCreatedAt = maxCreatedAt,
         minCreatedAt = minCreatedAt
     )
@@ -157,26 +212,91 @@ class BravexoRepository(
         scope.launch {
             ensureDefaultsExist()
             tokenDao.deleteNamelessTokens()
-            // Fetch live SOL/USD immediately
             apiClient.fetchSolPriceUsd()?.let { _solPriceUsd.value = it }
-            // Start live PumpPortal WS
             wsClient.start()
-            // Start event collector
             launch { collectPumpPortalEvents() }
-            // Periodic SOL price + active/positions live DEX quote updater (every 18s)
+            launch { runBatchedDbFlushLoop() }
             launch {
                 while (isActive) {
-                    delay(18_000L)
+                    delay(20_000L)
                     if (!_isPaused.value) {
                         apiClient.fetchSolPriceUsd()?.let { _solPriceUsd.value = it }
                         refreshTrackedMintsLive()
                     }
                 }
             }
-            // Initial background deep index sync for real live + migrated + OG archival tokens
             launch { syncDeepIndex(manual = false) }
-            // Background metadata & image self-healing worker
             launch { runMetadataResolverLoop() }
+        }
+    }
+
+    /**
+     * Flushes coalesced WebSocket NewToken + TokenTrade writes in a single Room batch every 500ms,
+     * keeping UI scrolling rock-solid at 60-120fps even during heavy Pump.fun bursts.
+     */
+    private suspend fun runBatchedDbFlushLoop() {
+        while (true) {
+            delay(500L)
+            try {
+                if (pendingNewTokens.isEmpty() && pendingTradeDeltas.isEmpty()) continue
+
+                val newTokensToWrite = mutableListOf<TokenEntity>()
+                val newKeys = pendingNewTokens.keys.toList()
+                for (k in newKeys) {
+                    pendingNewTokens.remove(k)?.let { newTokensToWrite.add(it) }
+                }
+
+                val deltasToApply = mutableMapOf<String, PendingTradeDelta>()
+                val deltaKeys = pendingTradeDeltas.keys.toList()
+                for (k in deltaKeys) {
+                    pendingTradeDeltas.remove(k)?.let { deltasToApply[k] = it }
+                }
+
+                val mergedUpserts = linkedMapOf<String, TokenEntity>()
+                newTokensToWrite.forEach { mergedUpserts[it.mint] = it }
+
+                if (deltasToApply.isNotEmpty()) {
+                    val existingList = tokenDao.getByMints(deltasToApply.keys.toList())
+                    val existingMap = existingList.associateBy { it.mint }
+                    for ((mint, delta) in deltasToApply) {
+                        val base = mergedUpserts[mint] ?: existingMap[mint] ?: continue
+                        val updated = base.copy(
+                            marketCapSol = if (delta.marketCapSol > 0.0) delta.marketCapSol else base.marketCapSol,
+                            marketCapUsd = if (delta.marketCapUsd > 0.0) delta.marketCapUsd else base.marketCapUsd,
+                            priceSol = if (delta.priceSol > 0.0) delta.priceSol else base.priceSol,
+                            vSolInBondingCurve = if (delta.vSol > 0.0) delta.vSol else base.vSolInBondingCurve,
+                            vTokensInBondingCurve = if (delta.vTokens > 0.0) delta.vTokens else base.vTokensInBondingCurve,
+                            bondingCurveProgress = if (delta.vSol > 0.0 || delta.isMigrated) delta.progress else base.bondingCurveProgress,
+                            volumeSol = base.volumeSol + delta.addTradeSol,
+                            volume24hUsd = base.volume24hUsd + delta.addTradeUsd,
+                            buyCount = base.buyCount + delta.buyInc,
+                            sellCount = base.sellCount + delta.sellInc,
+                            lastTradeAtMillis = maxOf(base.lastTradeAtMillis, delta.timestamp),
+                            isMigrated = base.isMigrated || delta.isMigrated
+                        )
+                        mergedUpserts[mint] = updated
+                    }
+                }
+
+                if (mergedUpserts.isNotEmpty()) {
+                    val list = mergedUpserts.values.toList()
+                    tokenDao.upsertAll(list)
+                    // Update callout live MCaps & check auto-scanner signals for updated tokens
+                    for (tok in list) {
+                        if (deltasToApply.containsKey(tok.mint)) {
+                            calloutDao.updateLiveMcapForMint(
+                                mint = tok.mint,
+                                liveMcapUsd = tok.marketCapUsd,
+                                imageUri = tok.imageUri,
+                                timestamp = tok.lastTradeAtMillis
+                            )
+                            evaluateAutoCallout(tok)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Never break the background flush loop
+            }
         }
     }
 
@@ -186,6 +306,23 @@ class BravexoRepository(
         }
         if (profileDao.getProfile() == null) {
             profileDao.upsertProfile(ProfileEntity())
+        }
+        if (authAccountDao.getPrimaryAdmin() == null) {
+            try {
+                authAccountDao.insertAccount(
+                    AuthAccountEntity(
+                        username = "admin",
+                        email = AccessRequestMailer.SUPPORT_EMAIL,
+                        passwordHash = "",
+                        passwordSalt = "",
+                        role = AccountRole.ADMIN.key,
+                        isActive = true,
+                        isSessionActive = false
+                    )
+                )
+            } catch (_: Exception) {
+                // Admin row already created concurrently
+            }
         }
     }
 
@@ -206,40 +343,29 @@ class BravexoRepository(
         if (!syncMutex.tryLock()) return
         try {
             _isDeepSyncing.value = true
-            _lastSyncStatus.value = "Indeksowanie Pump.fun + Migrated + OG..."
+            _lastSyncStatus.value = "Indeksowanie Multi-Launchpad + OG..."
             val solUsd = apiClient.fetchSolPriceUsd()?.also { _solPriceUsd.value = it } ?: _solPriceUsd.value
 
             val discovered = apiClient.fetchLiveAndArchivalDiscovery(solUsd)
 
             if (discovered.isNotEmpty()) {
+                val existingMap = tokenDao.getByMints(discovered.map { it.mint }).associateBy { it.mint }
                 val merged = discovered.map { fresh ->
-                    val old = tokenDao.getByMint(fresh.mint)
-                    if (old != null) {
-                        fresh.copy(
-                            name = if (!apiClient.isPlaceholderName(fresh.name, fresh.mint)) fresh.name else old.name,
-                            symbol = if (!apiClient.isPlaceholderName(fresh.symbol, fresh.mint)) fresh.symbol else old.symbol,
-                            imageUri = fresh.imageUri.ifBlank { old.imageUri },
-                            poolAddress = fresh.poolAddress.ifBlank { old.poolAddress },
-                            creator = fresh.creator.ifBlank { old.creator },
-                            volumeSol = maxOf(fresh.volumeSol, old.volumeSol),
-                            volume24hUsd = maxOf(fresh.volume24hUsd, old.volume24hUsd),
-                            buyCount = maxOf(fresh.buyCount, old.buyCount),
-                            sellCount = maxOf(fresh.sellCount, old.sellCount),
-                            createdAtMillis = minOf(fresh.createdAtMillis, old.createdAtMillis),
-                            isMigrated = fresh.isMigrated || old.isMigrated,
-                            bondingCurveProgress = if (fresh.isMigrated || old.isMigrated) 100.0 else maxOf(fresh.bondingCurveProgress, old.bondingCurveProgress)
-                        )
-                    } else fresh
+                    val old = existingMap[fresh.mint]
+                    if (old != null) mergeEntity(old, fresh) else fresh
                 }
                 tokenDao.upsertAll(merged)
 
                 val hotMints = merged
+                    .filter { it.launchpad == LaunchpadFilter.PUMP_FUN.key }
                     .sortedByDescending { it.lastTradeAtMillis }
                     .take(35)
                     .map { it.mint }
-                wsClient.subscribeTokenTrades(hotMints)
+                if (hotMints.isNotEmpty()) {
+                    wsClient.subscribeTokenTrades(hotMints)
+                }
 
-                for (token in merged.take(30)) {
+                for (token in merged.take(35)) {
                     calloutDao.updateLiveMcapForMint(
                         mint = token.mint,
                         liveMcapUsd = token.marketCapUsd,
@@ -254,7 +380,7 @@ class BravexoRepository(
                     logAction(
                         type = "SYNC",
                         title = "Sync Deep Index zakonczony",
-                        details = "Pobrano i zapisano ${merged.size} realnych tokenow (Live + Migrated + OG) w SQLite."
+                        details = "Pobrano ${merged.size} realnych tokenow (Pump.fun, LetsBonk, LaunchLab, Meteora DBC, Moonshot, DEX) do SQLite."
                     )
                 }
             } else {
@@ -268,6 +394,43 @@ class BravexoRepository(
         }
     }
 
+    private fun mergeEntity(old: TokenEntity, fresh: TokenEntity): TokenEntity {
+        val mergedLp = when {
+            fresh.launchpad.isNotBlank() && fresh.launchpad != LaunchpadFilter.DEX.key -> fresh.launchpad
+            old.launchpad.isNotBlank() -> old.launchpad
+            else -> LaunchpadFilter.PUMP_FUN.key
+        }
+        return fresh.copy(
+            name = if (!apiClient.isPlaceholderName(fresh.name, fresh.mint)) fresh.name else old.name,
+            symbol = if (!apiClient.isPlaceholderName(fresh.symbol, fresh.mint)) fresh.symbol else old.symbol,
+            imageUri = fresh.imageUri.ifBlank { old.imageUri },
+            poolAddress = fresh.poolAddress.ifBlank { old.poolAddress },
+            creator = fresh.creator.ifBlank { old.creator },
+            launchpad = mergedLp,
+            description = fresh.description.ifBlank { old.description },
+            twitter = fresh.twitter.ifBlank { old.twitter },
+            website = fresh.website.ifBlank { old.website },
+            telegram = fresh.telegram.ifBlank { old.telegram },
+            marketCapUsd = if (fresh.marketCapUsd > 0.0) fresh.marketCapUsd else old.marketCapUsd,
+            marketCapSol = if (fresh.marketCapSol > 0.0) fresh.marketCapSol else old.marketCapSol,
+            priceSol = if (fresh.priceSol > 0.0) fresh.priceSol else old.priceSol,
+            volumeSol = maxOf(fresh.volumeSol, old.volumeSol),
+            volume24hUsd = maxOf(fresh.volume24hUsd, old.volume24hUsd),
+            liquidityUsd = maxOf(fresh.liquidityUsd, old.liquidityUsd),
+            holderCount = maxOf(fresh.holderCount, old.holderCount),
+            topHoldersPercent = if (fresh.topHoldersPercent > 0.0) fresh.topHoldersPercent else old.topHoldersPercent,
+            organicScore = maxOf(fresh.organicScore, old.organicScore),
+            mintAuthDisabled = fresh.mintAuthDisabled && old.mintAuthDisabled,
+            freezeAuthDisabled = fresh.freezeAuthDisabled && old.freezeAuthDisabled,
+            isVerified = fresh.isVerified || old.isVerified,
+            buyCount = maxOf(fresh.buyCount, old.buyCount),
+            sellCount = maxOf(fresh.sellCount, old.sellCount),
+            createdAtMillis = minOf(fresh.createdAtMillis, old.createdAtMillis),
+            isMigrated = fresh.isMigrated || old.isMigrated,
+            bondingCurveProgress = if (fresh.isMigrated || old.isMigrated) 100.0 else maxOf(fresh.bondingCurveProgress, old.bondingCurveProgress)
+        )
+    }
+
     private suspend fun collectPumpPortalEvents() {
         wsClient.events.collect { event ->
             val solUsd = _solPriceUsd.value
@@ -279,6 +442,7 @@ class BravexoRepository(
                     val mcapSol = if (event.marketCapSol > 0.0) event.marketCapSol else priceSol * 1_000_000_000.0
                     val mcapUsd = mcapSol * solUsd
                     val progress = BondingCurveMath.computeProgress(vSol, false)
+                    val lp = LaunchpadFilter.normalizeRaw(event.pool, event.mint)
 
                     val entity = TokenEntity(
                         mint = event.mint,
@@ -300,12 +464,15 @@ class BravexoRepository(
                         isMigrated = false,
                         buyCount = if (event.solAmount > 0.0) 1 else 0,
                         source = "pumpportal",
-                        indexedAtMillis = event.timestampMillis
+                        indexedAtMillis = event.timestampMillis,
+                        launchpad = lp,
+                        liquidityUsd = vSol * solUsd,
+                        holderCount = if (event.solAmount > 0.0) 2 else 1
                     )
-                    tokenDao.upsert(entity)
+                    // Enqueue into batched writer (flushed every 500ms)
+                    pendingNewTokens[event.mint] = entity
                     wsClient.subscribeTokenTrades(listOf(event.mint))
 
-                    // Record initial real on-chain dev buy into live market trade buffer
                     if (event.solAmount > 0.0) {
                         val trade = LiveMarketTrade(
                             signature = event.signature,
@@ -323,10 +490,18 @@ class BravexoRepository(
                         recordLiveMarketTrade(trade)
                     }
 
-                    // Resolve real IPFS avatar asynchronously
                     if (event.uri.isNotBlank()) {
                         scope.launch {
                             apiClient.resolveMetadataUri(event.uri)?.let { meta ->
+                                pendingNewTokens[event.mint]?.let { pending ->
+                                    pendingNewTokens[event.mint] = pending.copy(
+                                        imageUri = meta.imageUri,
+                                        description = meta.description.ifBlank { pending.description },
+                                        twitter = meta.twitter.ifBlank { pending.twitter },
+                                        website = meta.website.ifBlank { pending.website },
+                                        telegram = meta.telegram.ifBlank { pending.telegram }
+                                    )
+                                }
                                 tokenDao.updateMetadata(
                                     mint = event.mint,
                                     imageUri = meta.imageUri,
@@ -353,42 +528,45 @@ class BravexoRepository(
                     val mcapUsd = mcapSol * solUsd
                     val isMigrated = event.pool.isNotBlank() && event.pool.lowercase() != "pump"
                     val progress = if (isMigrated) 100.0 else BondingCurveMath.computeProgress(vSol, false)
+                    val tradeSol = event.solAmount.coerceAtLeast(0.0)
+                    val tradeUsd = tradeSol * solUsd
 
-                    val existing = tokenDao.getByMint(event.mint)
-                    if (existing != null) {
-                        tokenDao.applyLiveTrade(
-                            mint = event.mint,
-                            marketCapSol = if (mcapSol > 0.0) mcapSol else existing.marketCapSol,
-                            marketCapUsd = if (mcapUsd > 0.0) mcapUsd else existing.marketCapUsd,
-                            priceSol = if (priceSol > 0.0) priceSol else existing.priceSol,
-                            vSol = if (vSol > 0.0) vSol else existing.vSolInBondingCurve,
-                            vTokens = if (vTokens > 0.0) vTokens else existing.vTokensInBondingCurve,
-                            progress = if (vSol > 0.0 || isMigrated) progress else existing.bondingCurveProgress,
-                            tradeSol = event.solAmount.coerceAtLeast(0.0),
-                            tradeUsd = event.solAmount.coerceAtLeast(0.0) * solUsd,
-                            buyInc = if (event.isBuy) 1 else 0,
-                            sellInc = if (!event.isBuy) 1 else 0,
-                            timestamp = event.timestampMillis,
-                            migrated = if (isMigrated) 1 else 0
-                        )
-                        val updated = existing.copy(
-                            marketCapSol = if (mcapSol > 0.0) mcapSol else existing.marketCapSol,
-                            marketCapUsd = if (mcapUsd > 0.0) mcapUsd else existing.marketCapUsd,
-                            priceSol = if (priceSol > 0.0) priceSol else existing.priceSol,
-                            bondingCurveProgress = if (vSol > 0.0 || isMigrated) progress else existing.bondingCurveProgress,
-                            volumeSol = existing.volumeSol + event.solAmount.coerceAtLeast(0.0),
-                            isMigrated = existing.isMigrated || isMigrated,
-                            lastTradeAtMillis = event.timestampMillis
-                        )
-                        calloutDao.updateLiveMcapForMint(
-                            mint = event.mint,
-                            liveMcapUsd = updated.marketCapUsd,
-                            imageUri = updated.imageUri,
-                            timestamp = event.timestampMillis
-                        )
-                        evaluateAutoCallout(updated)
+                    pendingTradeDeltas.compute(event.mint) { _, prev ->
+                        if (prev == null) {
+                            PendingTradeDelta(
+                                mint = event.mint,
+                                marketCapSol = mcapSol,
+                                marketCapUsd = mcapUsd,
+                                priceSol = priceSol,
+                                vSol = vSol,
+                                vTokens = vTokens,
+                                progress = progress,
+                                addTradeSol = tradeSol,
+                                addTradeUsd = tradeUsd,
+                                buyInc = if (event.isBuy) 1 else 0,
+                                sellInc = if (!event.isBuy) 1 else 0,
+                                timestamp = event.timestampMillis,
+                                isMigrated = isMigrated
+                            )
+                        } else {
+                            prev.copy(
+                                marketCapSol = if (mcapSol > 0.0) mcapSol else prev.marketCapSol,
+                                marketCapUsd = if (mcapUsd > 0.0) mcapUsd else prev.marketCapUsd,
+                                priceSol = if (priceSol > 0.0) priceSol else prev.priceSol,
+                                vSol = if (vSol > 0.0) vSol else prev.vSol,
+                                vTokens = if (vTokens > 0.0) vTokens else prev.vTokens,
+                                progress = if (vSol > 0.0 || isMigrated) progress else prev.progress,
+                                addTradeSol = prev.addTradeSol + tradeSol,
+                                addTradeUsd = prev.addTradeUsd + tradeUsd,
+                                buyInc = prev.buyInc + if (event.isBuy) 1 else 0,
+                                sellInc = prev.sellInc + if (!event.isBuy) 1 else 0,
+                                timestamp = maxOf(prev.timestamp, event.timestampMillis),
+                                isMigrated = prev.isMigrated || isMigrated
+                            )
+                        }
                     }
 
+                    // Active Analyzer live trade tape & live candle update instantaneously in memory!
                     if (priceSol > 0.0) {
                         val liveTrade = LiveMarketTrade(
                             signature = event.signature,
@@ -418,20 +596,13 @@ class BravexoRepository(
                         if (needsFetch) {
                             var fetched = apiClient.fetchSingleToken(event.mint, _solPriceUsd.value)
                             if (fetched == null || fetched.imageUri.isBlank()) {
-                                // Brand-new PumpSwap migration may take a few seconds to index on Jupiter/DexScreener
                                 delay(4_500L)
                                 fetched = apiClient.fetchSingleToken(event.mint, _solPriceUsd.value) ?: fetched
                             }
                             if (fetched != null && fetched.name.isNotBlank() && fetched.symbol.isNotBlank()) {
                                 val merged = if (token != null) {
-                                    token.copy(
-                                        name = if (!apiClient.isPlaceholderName(fetched.name, event.mint)) fetched.name else token.name,
-                                        symbol = if (!apiClient.isPlaceholderName(fetched.symbol, event.mint)) fetched.symbol else token.symbol,
-                                        imageUri = fetched.imageUri.ifBlank { token.imageUri },
+                                    mergeEntity(token, fetched).copy(
                                         poolAddress = event.pool.ifBlank { fetched.poolAddress.ifBlank { token.poolAddress } },
-                                        marketCapSol = if (fetched.marketCapSol > 0.0) fetched.marketCapSol else token.marketCapSol,
-                                        marketCapUsd = if (fetched.marketCapUsd > 0.0) fetched.marketCapUsd else token.marketCapUsd,
-                                        priceSol = if (fetched.priceSol > 0.0) fetched.priceSol else token.priceSol,
                                         isMigrated = true,
                                         bondingCurveProgress = 100.0,
                                         lastTradeAtMillis = event.timestampMillis
@@ -509,31 +680,16 @@ class BravexoRepository(
 
         withContext(Dispatchers.IO) {
             try {
-                // Ensure latest real token metadata, pool address, name, and image are present
                 var currentToken = tokenDao.getByMint(mint)
-                if (currentToken == null || currentToken.imageUri.isBlank() || currentToken.poolAddress.isBlank() || apiClient.isPlaceholderName(currentToken.name, mint)) {
+                if (currentToken == null || currentToken.imageUri.isBlank() || currentToken.poolAddress.isBlank() || currentToken.holderCount == 0 || apiClient.isPlaceholderName(currentToken.name, mint)) {
                     apiClient.fetchSingleToken(mint, _solPriceUsd.value)?.let { fetched ->
                         val existing = currentToken
-                        val merged = if (existing != null) {
-                            existing.copy(
-                                name = if (!apiClient.isPlaceholderName(fetched.name, mint)) fetched.name else existing.name,
-                                symbol = if (!apiClient.isPlaceholderName(fetched.symbol, mint)) fetched.symbol else existing.symbol,
-                                imageUri = fetched.imageUri.ifBlank { existing.imageUri },
-                                poolAddress = fetched.poolAddress.ifBlank { existing.poolAddress },
-                                description = fetched.description.ifBlank { existing.description },
-                                marketCapSol = if (fetched.marketCapSol > 0.0) fetched.marketCapSol else existing.marketCapSol,
-                                marketCapUsd = if (fetched.marketCapUsd > 0.0) fetched.marketCapUsd else existing.marketCapUsd,
-                                priceSol = if (fetched.priceSol > 0.0) fetched.priceSol else existing.priceSol,
-                                isMigrated = existing.isMigrated || fetched.isMigrated,
-                                bondingCurveProgress = if (existing.isMigrated || fetched.isMigrated) 100.0 else maxOf(existing.bondingCurveProgress, fetched.bondingCurveProgress)
-                            )
-                        } else fetched
+                        val merged = if (existing != null) mergeEntity(existing, fetched) else fetched
                         tokenDao.upsert(merged)
                         currentToken = merged
                     }
                 }
 
-                // Fetch real historical OHLCV candles + real on-chain pool trades
                 val (historicalCandles, remoteTrades) = apiClient.fetchHistoricalCandles(
                     mint = mint,
                     knownPoolAddress = currentToken?.poolAddress.orEmpty(),
@@ -668,11 +824,12 @@ class BravexoRepository(
         }
         val existing = calloutDao.findAutoCallout(token.mint)
         if (existing == null) {
+            val lpName = LaunchpadFilter.fromKey(token.launchpad).label
             val note = when (category) {
-                "MIGRATED" -> "Auto-skaner: token zmigrowal na PumpSwap/Raydium z realnym wolumenem."
-                "GRADUATION" -> "Auto-skaner: krzywa bonding curve przekroczyla ${String.format("%.1f", token.bondingCurveProgress)}%."
-                "FRESH_RUNNER" -> "Auto-skaner: swiezy launch z mocnym naplywem on-chain (${String.format("%.1f", token.volumeSol)} SOL)."
-                else -> "Auto-skaner: wybicie wolumenowe i przewaga kupujacych on-chain."
+                "MIGRATED" -> "Auto-skaner ($lpName): token zmigrowal na DEX z realnym wolumenem."
+                "GRADUATION" -> "Auto-skaner ($lpName): krzywa bonding curve przekroczyla ${String.format("%.1f", token.bondingCurveProgress)}%."
+                "FRESH_RUNNER" -> "Auto-skaner ($lpName): swiezy launch z mocnym naplywem on-chain (${String.format("%.1f", token.volumeSol)} SOL)."
+                else -> "Auto-skaner ($lpName): wybicie wolumenowe i przewaga kupujacych on-chain."
             }
             calloutDao.insertCallout(
                 CalloutEntity(
@@ -695,9 +852,8 @@ class BravexoRepository(
 
     private suspend fun runMetadataResolverLoop() {
         while (true) {
-            delay(5_000L)
+            delay(6_000L)
             try {
-                // 1. Resolve IPFS metadata JSON for brand-new PumpPortal WS launches
                 val missingIpfs = tokenDao.getTokensMissingImage(8)
                 for (tok in missingIpfs) {
                     val meta = apiClient.resolveMetadataUri(tok.metadataUri)
@@ -713,33 +869,30 @@ class BravexoRepository(
                     }
                 }
 
-                // 2. Self-healing batch enrichment via Jupiter v2 for any migrated/bonding token lacking image or real name
                 val incomplete = tokenDao.getTokensNeedingEnrichment(20)
                 if (incomplete.isNotEmpty()) {
                     val mints = incomplete.map { it.mint }
                     val enriched = apiClient.fetchJupiterTokensByMints(mints, _solPriceUsd.value)
-                    for (fresh in enriched) {
-                        val old = tokenDao.getByMint(fresh.mint) ?: continue
-                        val updated = old.copy(
-                            name = if (!apiClient.isPlaceholderName(fresh.name, fresh.mint)) fresh.name else old.name,
-                            symbol = if (!apiClient.isPlaceholderName(fresh.symbol, fresh.mint)) fresh.symbol else old.symbol,
-                            imageUri = fresh.imageUri.ifBlank { old.imageUri },
-                            poolAddress = fresh.poolAddress.ifBlank { old.poolAddress },
-                            creator = fresh.creator.ifBlank { old.creator },
-                            marketCapUsd = if (fresh.marketCapUsd > 0.0) fresh.marketCapUsd else old.marketCapUsd,
-                            marketCapSol = if (fresh.marketCapSol > 0.0) fresh.marketCapSol else old.marketCapSol,
-                            priceSol = if (fresh.priceSol > 0.0) fresh.priceSol else old.priceSol,
-                            isMigrated = old.isMigrated || fresh.isMigrated,
-                            bondingCurveProgress = if (old.isMigrated || fresh.isMigrated) 100.0 else maxOf(old.bondingCurveProgress, fresh.bondingCurveProgress)
-                        )
-                        tokenDao.upsert(updated)
-                        if (updated.imageUri.isNotBlank()) {
-                            calloutDao.updateLiveMcapForMint(
-                                mint = updated.mint,
-                                liveMcapUsd = updated.marketCapUsd,
-                                imageUri = updated.imageUri,
-                                timestamp = System.currentTimeMillis()
-                            )
+                    if (enriched.isNotEmpty()) {
+                        val existingMap = tokenDao.getByMints(enriched.map { it.mint }).associateBy { it.mint }
+                        val batch = mutableListOf<TokenEntity>()
+                        for (fresh in enriched) {
+                            val old = existingMap[fresh.mint] ?: continue
+                            batch.add(mergeEntity(old, fresh))
+                        }
+                        if (batch.isNotEmpty()) {
+                            tokenDao.upsertAll(batch)
+                            val now = System.currentTimeMillis()
+                            for (updated in batch) {
+                                if (updated.imageUri.isNotBlank()) {
+                                    calloutDao.updateLiveMcapForMint(
+                                        mint = updated.mint,
+                                        liveMcapUsd = updated.marketCapUsd,
+                                        imageUri = updated.imageUri,
+                                        timestamp = now
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -757,30 +910,23 @@ class BravexoRepository(
             }
             if (tracked.isEmpty()) return
             val freshList = apiClient.fetchJupiterTokensByMints(tracked.toList(), _solPriceUsd.value)
+            if (freshList.isEmpty()) return
             val now = System.currentTimeMillis()
-            for (fresh in freshList) {
-                val old = tokenDao.getByMint(fresh.mint) ?: continue
-                val updated = old.copy(
-                    name = if (!apiClient.isPlaceholderName(fresh.name, fresh.mint)) fresh.name else old.name,
-                    symbol = if (!apiClient.isPlaceholderName(fresh.symbol, fresh.mint)) fresh.symbol else old.symbol,
-                    imageUri = fresh.imageUri.ifBlank { old.imageUri },
-                    poolAddress = fresh.poolAddress.ifBlank { old.poolAddress },
-                    marketCapUsd = if (fresh.marketCapUsd > 0.0) fresh.marketCapUsd else old.marketCapUsd,
-                    marketCapSol = if (fresh.marketCapSol > 0.0) fresh.marketCapSol else old.marketCapSol,
-                    priceSol = if (fresh.priceSol > 0.0) fresh.priceSol else old.priceSol,
-                    volumeSol = maxOf(old.volumeSol, fresh.volumeSol),
-                    volume24hUsd = maxOf(old.volume24hUsd, fresh.volume24hUsd),
-                    isMigrated = old.isMigrated || fresh.isMigrated,
-                    bondingCurveProgress = if (old.isMigrated || fresh.isMigrated) 100.0 else maxOf(old.bondingCurveProgress, fresh.bondingCurveProgress),
-                    lastTradeAtMillis = now
-                )
-                tokenDao.upsert(updated)
-                calloutDao.updateLiveMcapForMint(
-                    mint = updated.mint,
-                    liveMcapUsd = updated.marketCapUsd,
-                    imageUri = updated.imageUri,
-                    timestamp = now
-                )
+            val existingMap = tokenDao.getByMints(freshList.map { it.mint }).associateBy { it.mint }
+            val batch = freshList.mapNotNull { fresh ->
+                val old = existingMap[fresh.mint] ?: return@mapNotNull null
+                mergeEntity(old, fresh).copy(lastTradeAtMillis = now)
+            }
+            if (batch.isNotEmpty()) {
+                tokenDao.upsertAll(batch)
+                for (updated in batch) {
+                    calloutDao.updateLiveMcapForMint(
+                        mint = updated.mint,
+                        liveMcapUsd = updated.marketCapUsd,
+                        imageUri = updated.imageUri,
+                        timestamp = now
+                    )
+                }
             }
         } catch (_: Exception) {
             // Keep existing values if network hiccups
@@ -804,7 +950,6 @@ class BravexoRepository(
                     return@withContext TradeExecutionResult.Error("Brak wolnego salda SOL. Uzyj Top Up +10 SOL.")
                 }
 
-                // Allow spending up to full balance smoothly (if user entered exact balance, reserve priority fee inside)
                 val priorityFee = wallet.priorityFeeSol.coerceAtLeast(0.0)
                 val maxSpendable = wallet.solBalance
                 if (requestedSolAmount > maxSpendable + 1e-9) {
@@ -813,7 +958,6 @@ class BravexoRepository(
                     )
                 }
 
-                // If buying near MAX, deduct priority fee from total debit so MAX never fails!
                 val effectivePriority = if (requestedSolAmount + priorityFee > wallet.solBalance) {
                     (wallet.solBalance - requestedSolAmount).coerceAtLeast(0.0)
                 } else {
@@ -1058,6 +1202,7 @@ class BravexoRepository(
             walletDao.upsertWallet(
                 existing.copy(
                     solBalance = startingSol,
+                    usdcBalance = 0.0,
                     initialSolBalance = startingSol,
                     totalTopUpsSol = 0.0,
                     realizedPnlSol = 0.0,
@@ -1067,9 +1212,449 @@ class BravexoRepository(
             logAction(
                 type = "RESET",
                 title = "Zresetowano portfel wirtualny",
-                details = "Saldo przywrocone do ${String.format("%.1f", startingSol)} SOL, otwarte pozycje wyczyszczone."
+                details = "Saldo przywrocone do ${String.format("%.1f", startingSol)} SOL (0 USDC), otwarte pozycje wyczyszczone."
             )
         }
+    }
+
+    suspend fun updateDisplayCurrency(currency: DisplayCurrency) = withContext(Dispatchers.IO) {
+        ensureDefaultsExist()
+        val wallet = walletDao.getWallet() ?: WalletStateEntity()
+        walletDao.upsertWallet(
+            wallet.copy(
+                displayCurrency = currency.key,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+        logAction(
+            type = "SETTINGS",
+            title = "Zmieniono walute widoku",
+            details = "Aktywny widok waluty: ${currency.label}"
+        )
+    }
+
+    /**
+     * Real-time multi-asset paper converter supporting SOL <-> USDC and held tokens <-> SOL / USDC
+     * using live SOL/USD market pricing and bonding curve quotes.
+     */
+    suspend fun executeAssetSwap(
+        fromAssetId: String,
+        toAssetId: String,
+        inputAmount: Double
+    ): SwapExecutionResult {
+        if (fromAssetId == toAssetId) {
+            return SwapExecutionResult.Error("Wybierz dwie rozne waluty / tokeny")
+        }
+        if (inputAmount <= 0.0 || inputAmount.isNaN() || inputAmount.isInfinite()) {
+            return SwapExecutionResult.Error("Wpisz poprawna kwote konwersji")
+        }
+
+        // Direct SOL <-> TOKEN delegates cleanly to existing paper trade engine
+        if (fromAssetId == "SOL" && toAssetId != "USDC") {
+            val tok = withContext(Dispatchers.IO) { tokenDao.getByMint(toAssetId) }
+                ?: return SwapExecutionResult.Error("Nie znaleziono docelowego tokena")
+            return when (val res = executePaperBuy(tok, inputAmount)) {
+                is TradeExecutionResult.Success -> SwapExecutionResult.Success(
+                    "Skonwertowano ${String.format("%.4f", inputAmount)} SOL -> ${formatCompactTokens(res.fill.tokenAmount)} ${tok.symbol}"
+                )
+                is TradeExecutionResult.Error -> SwapExecutionResult.Error(res.message)
+            }
+        }
+        if (fromAssetId != "SOL" && fromAssetId != "USDC" && toAssetId == "SOL") {
+            val pos = withContext(Dispatchers.IO) { positionDao.getPosition(fromAssetId) }
+                ?: return SwapExecutionResult.Error("Nie posiadasz tego tokena")
+            val sellAll = inputAmount >= pos.tokenAmount * 0.999
+            return when (val res = executePaperSell(fromAssetId, inputAmount, sellAllFlag = sellAll)) {
+                is TradeExecutionResult.Success -> SwapExecutionResult.Success(
+                    "Skonwertowano ${formatCompactTokens(res.fill.tokenAmount)} ${pos.symbol} -> ${String.format("%.4f", res.fill.solAmount)} SOL"
+                )
+                is TradeExecutionResult.Error -> SwapExecutionResult.Error(res.message)
+            }
+        }
+
+        return tradeMutex.withLock {
+            withContext(Dispatchers.IO) {
+                ensureDefaultsExist()
+                val wallet = walletDao.getWallet() ?: WalletStateEntity()
+                val solUsd = _solPriceUsd.value.coerceAtLeast(1.0)
+                val now = System.currentTimeMillis()
+                val dexFeeRate = 0.001 // 0.1% live Jupiter-style conversion spread
+
+                when {
+                    fromAssetId == "SOL" && toAssetId == "USDC" -> {
+                        if (inputAmount > wallet.solBalance + 1e-9) {
+                            return@withContext SwapExecutionResult.Error("Niewystarczajace saldo SOL")
+                        }
+                        val grossUsdc = inputAmount * solUsd
+                        val netUsdc = grossUsdc * (1.0 - dexFeeRate)
+                        walletDao.upsertWallet(
+                            wallet.copy(
+                                solBalance = (wallet.solBalance - inputAmount).coerceAtLeast(0.0),
+                                usdcBalance = wallet.usdcBalance + netUsdc,
+                                updatedAtMillis = now
+                            )
+                        )
+                        logAction(
+                            type = "SWAP",
+                            title = "Konwersja SOL -> USDC",
+                            details = "${String.format("%.4f", inputAmount)} SOL -> $${String.format("%.2f", netUsdc)} USDC (@ $${String.format("%.2f", solUsd)})"
+                        )
+                        SwapExecutionResult.Success(
+                            "Skonwertowano ${String.format("%.4f", inputAmount)} SOL -> $${String.format("%.2f", netUsdc)} USDC"
+                        )
+                    }
+
+                    fromAssetId == "USDC" && toAssetId == "SOL" -> {
+                        if (inputAmount > wallet.usdcBalance + 1e-6) {
+                            return@withContext SwapExecutionResult.Error("Niewystarczajace saldo USDC")
+                        }
+                        val grossSol = inputAmount / solUsd
+                        val netSol = grossSol * (1.0 - dexFeeRate)
+                        walletDao.upsertWallet(
+                            wallet.copy(
+                                solBalance = wallet.solBalance + netSol,
+                                usdcBalance = (wallet.usdcBalance - inputAmount).coerceAtLeast(0.0),
+                                updatedAtMillis = now
+                            )
+                        )
+                        logAction(
+                            type = "SWAP",
+                            title = "Konwersja USDC -> SOL",
+                            details = "$${String.format("%.2f", inputAmount)} USDC -> ${String.format("%.4f", netSol)} SOL (@ $${String.format("%.2f", solUsd)})"
+                        )
+                        SwapExecutionResult.Success(
+                            "Skonwertowano $${String.format("%.2f", inputAmount)} USDC -> ${String.format("%.4f", netSol)} SOL"
+                        )
+                    }
+
+                    fromAssetId != "SOL" && fromAssetId != "USDC" && toAssetId == "USDC" -> {
+                        val pos = positionDao.getPosition(fromAssetId)
+                            ?: return@withContext SwapExecutionResult.Error("Nie posiadasz tego tokena")
+                        val token = tokenDao.getByMint(fromAssetId) ?: TokenEntity(
+                            mint = fromAssetId,
+                            name = pos.name,
+                            symbol = pos.symbol,
+                            imageUri = pos.imageUri,
+                            priceSol = pos.avgEntryPriceSol,
+                            marketCapUsd = pos.avgEntryMcapUsd
+                        )
+                        val sellAll = inputAmount >= pos.tokenAmount * 0.999
+                        val tokensToSell = if (sellAll) pos.tokenAmount else inputAmount.coerceAtMost(pos.tokenAmount)
+                        val quote = BondingCurveMath.quoteSell(token, tokensToSell, wallet.priorityFeeSol, solUsd)
+                        val netSol = quote.solInputOrOutput.coerceAtLeast(0.0)
+                        val netUsdc = (netSol * solUsd) * (1.0 - dexFeeRate)
+
+                        val fractionSold = (tokensToSell / pos.tokenAmount.coerceAtLeast(1e-12)).coerceIn(0.0, 1.0)
+                        val costBasisSol = pos.totalCostSol * fractionSold
+                        val realizedPnlSol = netSol - costBasisSol
+                        val remainingTokens = if (sellAll) 0.0 else (pos.tokenAmount - tokensToSell).coerceAtLeast(0.0)
+
+                        if (remainingTokens <= 1e-8) {
+                            positionDao.deletePosition(fromAssetId)
+                        } else {
+                            positionDao.upsertPosition(
+                                pos.copy(
+                                    tokenAmount = remainingTokens,
+                                    totalCostSol = (pos.totalCostSol - costBasisSol).coerceAtLeast(0.0),
+                                    realizedPnlSol = pos.realizedPnlSol + realizedPnlSol,
+                                    updatedAtMillis = now
+                                )
+                            )
+                        }
+                        walletDao.upsertWallet(
+                            wallet.copy(
+                                usdcBalance = wallet.usdcBalance + netUsdc,
+                                realizedPnlSol = wallet.realizedPnlSol + realizedPnlSol,
+                                updatedAtMillis = now
+                            )
+                        )
+                        logAction(
+                            type = "SWAP",
+                            title = "Konwersja ${token.symbol} -> USDC",
+                            details = "${formatCompactTokens(tokensToSell)} ${token.symbol} -> $${String.format("%.2f", netUsdc)} USDC",
+                            mint = token.mint
+                        )
+                        SwapExecutionResult.Success(
+                            "Skonwertowano ${formatCompactTokens(tokensToSell)} ${token.symbol} -> $${String.format("%.2f", netUsdc)} USDC"
+                        )
+                    }
+
+                    fromAssetId == "USDC" && toAssetId != "SOL" && toAssetId != "USDC" -> {
+                        if (inputAmount > wallet.usdcBalance + 1e-6) {
+                            return@withContext SwapExecutionResult.Error("Niewystarczajace saldo USDC")
+                        }
+                        val token = tokenDao.getByMint(toAssetId)
+                            ?: return@withContext SwapExecutionResult.Error("Nie znaleziono tokena")
+                        val equivSol = (inputAmount / solUsd) * (1.0 - dexFeeRate)
+                        val quote = BondingCurveMath.quoteBuy(token, equivSol, wallet.priorityFeeSol, solUsd)
+                        if (quote.tokenOutputOrInput <= 0.0) {
+                            return@withContext SwapExecutionResult.Error("Kwota zbyt mala do wykonania konwersji")
+                        }
+                        val existing = positionDao.getPosition(token.mint)
+                        val newTokens = (existing?.tokenAmount ?: 0.0) + quote.tokenOutputOrInput
+                        val newCostSol = (existing?.totalCostSol ?: 0.0) + equivSol
+                        val newAvgPrice = if (newTokens > 0.0) newCostSol / newTokens else quote.executionPriceSol
+                        positionDao.upsertPosition(
+                            PositionEntity(
+                                mint = token.mint,
+                                symbol = token.symbol,
+                                name = token.name,
+                                imageUri = token.imageUri.ifBlank { existing?.imageUri.orEmpty() },
+                                tokenAmount = newTokens,
+                                avgEntryPriceSol = newAvgPrice,
+                                avgEntryMcapUsd = token.marketCapUsd,
+                                totalCostSol = newCostSol,
+                                realizedPnlSol = existing?.realizedPnlSol ?: 0.0,
+                                openedAtMillis = existing?.openedAtMillis ?: now,
+                                updatedAtMillis = now
+                            )
+                        )
+                        walletDao.upsertWallet(
+                            wallet.copy(
+                                usdcBalance = (wallet.usdcBalance - inputAmount).coerceAtLeast(0.0),
+                                updatedAtMillis = now
+                            )
+                        )
+                        logAction(
+                            type = "SWAP",
+                            title = "Konwersja USDC -> ${token.symbol}",
+                            details = "$${String.format("%.2f", inputAmount)} USDC -> ${formatCompactTokens(quote.tokenOutputOrInput)} ${token.symbol}",
+                            mint = token.mint
+                        )
+                        SwapExecutionResult.Success(
+                            "Skonwertowano $${String.format("%.2f", inputAmount)} USDC -> ${formatCompactTokens(quote.tokenOutputOrInput)} ${token.symbol}"
+                        )
+                    }
+
+                    else -> SwapExecutionResult.Error("Konwertuj przez SOL lub USDC")
+                }
+            }
+        }
+    }
+
+    // --- AUTHENTICATION, FIRST-RUN ADMIN SETUP & ACCESS REQUESTS ---
+
+    suspend fun claimFirstRunAdmin(
+        username: String,
+        email: String,
+        password: String
+    ): AuthActionResult = withContext(Dispatchers.IO) {
+        ensureDefaultsExist()
+        if (authAccountDao.countConfiguredAdmins() > 0) {
+            return@withContext AuthActionResult.Error("Konto administratora zostalo juz skonfigurowane. Zaloguj sie standardowo.")
+        }
+        val cleanUser = username.trim()
+        val cleanEmail = email.trim().lowercase()
+        if (!BravexoAuthSecurity.isValidUsername(cleanUser)) {
+            return@withContext AuthActionResult.Error("Nazwa konta musi miec 3-32 znaki (litery, cyfry, ., _, -)")
+        }
+        if (!BravexoAuthSecurity.isValidEmail(cleanEmail)) {
+            return@withContext AuthActionResult.Error("Podaj poprawny adres email")
+        }
+        if (!BravexoAuthSecurity.isValidPassword(password)) {
+            return@withContext AuthActionResult.Error("Haslo musi miec minimum 8 znakow")
+        }
+
+        val hashed = BravexoAuthSecurity.hashPassword(password.toCharArray())
+        val existingAdmin = authAccountDao.getPrimaryAdmin()
+        authAccountDao.clearAllActiveSessions()
+
+        val savedAccount = if (existingAdmin != null) {
+            val updated = existingAdmin.copy(
+                username = cleanUser,
+                email = cleanEmail,
+                passwordHash = hashed.hashBase64,
+                passwordSalt = hashed.saltBase64,
+                role = AccountRole.ADMIN.key,
+                isActive = true,
+                isSessionActive = true
+            )
+            authAccountDao.updateAccount(updated)
+            updated
+        } else {
+            val fresh = AuthAccountEntity(
+                username = cleanUser,
+                email = cleanEmail,
+                passwordHash = hashed.hashBase64,
+                passwordSalt = hashed.saltBase64,
+                role = AccountRole.ADMIN.key,
+                isActive = true,
+                isSessionActive = true
+            )
+            val id = authAccountDao.insertAccount(fresh)
+            fresh.copy(id = id)
+        }
+
+        // Sync profile display name/handle with admin identity on first claim
+        val currentProfile = profileDao.getProfile() ?: ProfileEntity()
+        profileDao.upsertProfile(
+            currentProfile.copy(
+                displayName = cleanUser,
+                handle = "@${cleanUser.lowercase()}",
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+
+        logAction(
+            type = "AUTH",
+            title = "Aktywowano konto Administratora",
+            details = "$cleanUser ($cleanEmail) | Rola: ADMIN"
+        )
+        AuthActionResult.Success(savedAccount, "Konto Administratora aktywowane — witaj w Bravexo Terminal")
+    }
+
+    suspend fun login(identifier: String, password: String): AuthActionResult = withContext(Dispatchers.IO) {
+        ensureDefaultsExist()
+        val cleanId = identifier.trim()
+        if (cleanId.isBlank() || password.isEmpty()) {
+            return@withContext AuthActionResult.Error("Wpisz nazwe konta lub email oraz haslo")
+        }
+        val account = authAccountDao.findByIdentifier(cleanId)
+            ?: return@withContext AuthActionResult.Error("Nieprawidlowa nazwa konta/email lub haslo")
+
+        if (!account.isActive) {
+            return@withContext AuthActionResult.Error("To konto jest nieaktywne. Skontaktuj sie z ${AccessRequestMailer.SUPPORT_EMAIL}")
+        }
+        if (!account.hasPasswordConfigured) {
+            return@withContext AuthActionResult.Error("Najpierw ustaw haslo Administratora w sekcji pierwszego uruchomienia")
+        }
+        val verified = BravexoAuthSecurity.verifyPassword(
+            password = password.toCharArray(),
+            expectedHashBase64 = account.passwordHash,
+            saltBase64 = account.passwordSalt
+        )
+        if (!verified) {
+            return@withContext AuthActionResult.Error("Nieprawidlowa nazwa konta/email lub haslo")
+        }
+
+        authAccountDao.clearAllActiveSessions()
+        authAccountDao.activateSession(account.id)
+
+        val currentProfile = profileDao.getProfile() ?: ProfileEntity()
+        profileDao.upsertProfile(
+            currentProfile.copy(
+                displayName = account.username,
+                handle = "@${account.username.lowercase()}",
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+
+        logAction(
+            type = "AUTH",
+            title = "Zalogowano: ${account.username}",
+            details = "Rola: ${account.role} | Email: ${account.email}"
+        )
+        AuthActionResult.Success(account.copy(isSessionActive = true), "Zalogowano jako ${account.username}")
+    }
+
+    suspend fun logout() = withContext(Dispatchers.IO) {
+        authAccountDao.clearAllActiveSessions()
+        logAction(
+            type = "AUTH",
+            title = "Wylogowano z terminala",
+            details = "Sesja zostala zakonczona"
+        )
+    }
+
+    suspend fun submitAccessRequest(
+        requestedUsername: String,
+        email: String,
+        note: String
+    ): AccessRequestSubmitResult = withContext(Dispatchers.IO) {
+        val cleanUser = requestedUsername.trim()
+        val cleanEmail = email.trim().lowercase()
+        val cleanNote = note.trim()
+
+        if (!BravexoAuthSecurity.isValidUsername(cleanUser)) {
+            return@withContext AccessRequestSubmitResult(
+                success = false,
+                deliveredAutomatically = false,
+                message = "Nazwa konta musi miec 3-32 znaki (litery, cyfry, ., _, -)"
+            )
+        }
+        if (!BravexoAuthSecurity.isValidEmail(cleanEmail)) {
+            return@withContext AccessRequestSubmitResult(
+                success = false,
+                deliveredAutomatically = false,
+                message = "Podaj poprawny adres email"
+            )
+        }
+
+        val dispatch = AccessRequestMailer.sendAccessRequest(
+            requestedUsername = cleanUser,
+            email = cleanEmail,
+            note = cleanNote
+        )
+        accessRequestDao.insertRequest(
+            AccessRequestEntity(
+                requestedUsername = cleanUser,
+                email = cleanEmail,
+                note = cleanNote,
+                deliveryStatus = if (dispatch.deliveredAutomatically) "SENT_AUTO" else "QUEUED_LOCAL",
+                createdAtMillis = System.currentTimeMillis()
+            )
+        )
+        logAction(
+            type = "ACCESS_REQUEST",
+            title = "Wniosek o dostep: $cleanUser",
+            details = "Email: $cleanEmail | Status: ${if (dispatch.deliveredAutomatically) "Wyslano do ${AccessRequestMailer.SUPPORT_EMAIL}" else "Zapisano lokalnie"}"
+        )
+        AccessRequestSubmitResult(
+            success = true,
+            deliveredAutomatically = dispatch.deliveredAutomatically,
+            message = dispatch.message
+        )
+    }
+
+    suspend fun adminCreateAccount(
+        username: String,
+        email: String,
+        password: String,
+        role: AccountRole,
+        approveRequestId: Long? = null
+    ): AuthActionResult = withContext(Dispatchers.IO) {
+        if (authAccountDao.countActiveAdminSessions() <= 0) {
+            return@withContext AuthActionResult.Error("Brak uprawnien Administratora")
+        }
+
+        val cleanUser = username.trim()
+        val cleanEmail = email.trim().lowercase()
+        if (!BravexoAuthSecurity.isValidUsername(cleanUser)) {
+            return@withContext AuthActionResult.Error("Nazwa konta musi miec 3-32 znaki (litery, cyfry, ., _, -)")
+        }
+        if (!BravexoAuthSecurity.isValidEmail(cleanEmail)) {
+            return@withContext AuthActionResult.Error("Podaj poprawny adres email")
+        }
+        if (!BravexoAuthSecurity.isValidPassword(password)) {
+            return@withContext AuthActionResult.Error("Haslo musi miec minimum 8 znakow")
+        }
+        if (authAccountDao.findByIdentifier(cleanUser) != null) {
+            return@withContext AuthActionResult.Error("Konto o takiej nazwie juz istnieje")
+        }
+        if (authAccountDao.findByIdentifier(cleanEmail) != null) {
+            return@withContext AuthActionResult.Error("Konto z tym adresem email juz istnieje")
+        }
+
+        val hashed = BravexoAuthSecurity.hashPassword(password.toCharArray())
+        val entity = AuthAccountEntity(
+            username = cleanUser,
+            email = cleanEmail,
+            passwordHash = hashed.hashBase64,
+            passwordSalt = hashed.saltBase64,
+            role = role.key,
+            isActive = true,
+            isSessionActive = false
+        )
+        val newId = authAccountDao.insertAccount(entity)
+        if (approveRequestId != null) {
+            accessRequestDao.updateStatus(approveRequestId, "APPROVED")
+        }
+        logAction(
+            type = "AUTH",
+            title = "Admin utworzyl konto: $cleanUser",
+            details = "Rola: ${role.label} | Email: $cleanEmail"
+        )
+        AuthActionResult.Success(entity.copy(id = newId), "Utworzono konto $cleanUser (${role.label})")
     }
 
     suspend fun updateQuickBuySol(amountSol: Double) = withContext(Dispatchers.IO) {
@@ -1148,26 +1733,39 @@ class BravexoRepository(
     suspend fun saveFilterPreset(
         name: String,
         category: String,
-        searchQuery: String,
-        minMcapUsd: Double?,
-        maxMcapUsd: Double?,
-        minVolumeSol: Double?
+        filter: CategoryFilterState
     ) = withContext(Dispatchers.IO) {
         filterPresetDao.insertPreset(
             FilterPresetEntity(
                 name = name.trim(),
                 category = category,
-                searchQuery = searchQuery,
-                minMcapUsd = minMcapUsd,
-                maxMcapUsd = maxMcapUsd,
-                minVolumeSol = minVolumeSol,
-                createdAtMillis = System.currentTimeMillis()
+                searchQuery = filter.searchQuery,
+                minMcapUsd = filter.minMcapUsd,
+                maxMcapUsd = filter.maxMcapUsd,
+                minVolumeSol = filter.minVolumeSol,
+                createdAtMillis = System.currentTimeMillis(),
+                launchpadsCsv = filter.selectedLaunchpads.joinToString(","),
+                excludeKeywords = filter.excludeKeywords,
+                maxVolumeSol = filter.maxVolumeSol,
+                minLiquidityUsd = filter.minLiquidityUsd,
+                minHolders = filter.minHolders,
+                maxTopHoldersPct = filter.maxTopHoldersPct,
+                minCurvePct = filter.minCurvePct,
+                maxCurvePct = filter.maxCurvePct,
+                maxAgeMinutes = filter.maxAgeMinutes,
+                minTxns = filter.minTxns,
+                requireTwitter = filter.requireTwitter,
+                requireWebsite = filter.requireWebsite,
+                requireTelegram = filter.requireTelegram,
+                requireAnySocial = filter.requireAnySocial,
+                requireSafeAudit = filter.requireSafeAudit,
+                sortMode = filter.sortMode.key
             )
         )
         logAction(
             type = "FILTER_PRESET",
             title = "Zapisano preset filtra: $name",
-            details = "Kategoria: $category"
+            details = "Kategoria: $category | Filtry: ${filter.activeFilterCount()}"
         )
     }
 

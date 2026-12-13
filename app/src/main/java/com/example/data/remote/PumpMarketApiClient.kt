@@ -3,9 +3,11 @@ package com.example.data.remote
 import com.example.data.local.entity.TokenEntity
 import com.example.domain.math.BondingCurveMath
 import com.example.domain.model.ChartTimeframe
+import com.example.domain.model.LaunchpadFilter
 import com.example.domain.model.LiveMarketTrade
 import com.example.domain.model.OhlcvCandle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,11 +29,12 @@ data class ResolvedTokenMetadata(
 )
 
 /**
- * Fetches 100% real Pump.fun & Solana on-chain market data without relying on Cloudflare-blocked routes:
+ * Fetches 100% real multi-launchpad Solana on-chain market data:
  * - Live SOL/USD spot price (Binance / CoinGecko / DexScreener)
- * - Jupiter Token API v2 (lite-api.jup.ag/tokens/v2): real Pump.fun recent, trending, top-traded,
- *   graduated/migrated coins, OG coins, and batch mint enrichment with verified CDN images & real names
- * - DexScreener API: live Solana PumpSwap / Raydium / Pump.fun pairs & OG Pump.fun token discovery
+ * - Jupiter Token API v2 (lite-api.jup.ag/tokens/v2): real Pump.fun, LetsBonk, Raydium LaunchLab,
+ *   Meteora DBC, Moonshot, Believe, Boop, and DEX tokens with CDN icons, holderCount, liquidity,
+ *   organicScore, and real on-chain audit flags (mint/freeze authority, top10 holders %)
+ * - DexScreener API: live PumpSwap, Raydium, LaunchLab, LetsBonk, Moonshot, Meteora pairs & OG tokens
  * - GeckoTerminal API: real PumpSwap & Pump.fun pools (with base_token avatars), real OHLCV candles,
  *   and real on-chain pool trade tape
  * - IPFS/Arweave/Pinata metadata JSON resolver for live WebSocket launches
@@ -95,9 +98,9 @@ class PumpMarketApiClient {
     }
 
     /**
-     * Primary discovery engine: fetches real live Pump.fun fresh, bonding-curve, migrated PumpSwap/Raydium,
-     * and OG 6m-10m+ tokens from Jupiter Token API v2 + GeckoTerminal + DexScreener, and batch-enriches
-     * any missing images/names via Jupiter v2 so EVERY token has real name, symbol, and image.
+     * Multi-launchpad discovery engine: fetches 100% real Solana tokens across
+     * Pump.fun, LetsBonk, Raydium LaunchLab, Meteora DBC, Moonshot, Believe, Boop, and DEX
+     * with real audit data, holders, liquidity, organicScore, and CDN icons.
      */
     suspend fun fetchLiveAndArchivalDiscovery(solPriceUsd: Double): List<TokenEntity> = withContext(Dispatchers.IO) {
         val result = linkedMapOf<String, TokenEntity>()
@@ -108,17 +111,30 @@ class PumpMarketApiClient {
             if (existing == null) {
                 result[incoming.mint] = incoming
             } else {
+                val mergedLaunchpad = when {
+                    existing.launchpad != LaunchpadFilter.DEX.key && existing.launchpad.isNotBlank() -> existing.launchpad
+                    incoming.launchpad.isNotBlank() -> incoming.launchpad
+                    else -> LaunchpadFilter.PUMP_FUN.key
+                }
                 result[incoming.mint] = existing.copy(
                     name = if (isPlaceholderName(existing.name, existing.mint) && !isPlaceholderName(incoming.name, incoming.mint)) incoming.name else existing.name,
                     symbol = if (isPlaceholderName(existing.symbol, existing.mint) && !isPlaceholderName(incoming.symbol, incoming.mint)) incoming.symbol else existing.symbol,
                     imageUri = existing.imageUri.ifBlank { incoming.imageUri },
                     poolAddress = existing.poolAddress.ifBlank { incoming.poolAddress },
                     creator = existing.creator.ifBlank { incoming.creator },
+                    launchpad = mergedLaunchpad,
                     marketCapUsd = if (incoming.marketCapUsd > 0.0) maxOf(existing.marketCapUsd, incoming.marketCapUsd) else existing.marketCapUsd,
                     marketCapSol = if (incoming.marketCapSol > 0.0) maxOf(existing.marketCapSol, incoming.marketCapSol) else existing.marketCapSol,
                     priceSol = if (incoming.priceSol > 0.0) incoming.priceSol else existing.priceSol,
                     volumeSol = maxOf(existing.volumeSol, incoming.volumeSol),
                     volume24hUsd = maxOf(existing.volume24hUsd, incoming.volume24hUsd),
+                    liquidityUsd = maxOf(existing.liquidityUsd, incoming.liquidityUsd),
+                    holderCount = maxOf(existing.holderCount, incoming.holderCount),
+                    topHoldersPercent = if (incoming.topHoldersPercent > 0.0) incoming.topHoldersPercent else existing.topHoldersPercent,
+                    organicScore = maxOf(existing.organicScore, incoming.organicScore),
+                    mintAuthDisabled = existing.mintAuthDisabled && incoming.mintAuthDisabled,
+                    freezeAuthDisabled = existing.freezeAuthDisabled && incoming.freezeAuthDisabled,
+                    isVerified = existing.isVerified || incoming.isVerified,
                     isMigrated = existing.isMigrated || incoming.isMigrated,
                     bondingCurveProgress = if (existing.isMigrated || incoming.isMigrated) 100.0 else maxOf(existing.bondingCurveProgress, incoming.bondingCurveProgress),
                     createdAtMillis = minOf(existing.createdAtMillis, incoming.createdAtMillis),
@@ -129,38 +145,52 @@ class PumpMarketApiClient {
             }
         }
 
-        // 1. Jupiter Token API v2: Real Pump.fun recent launches, trending 5m/1h, top traded 24h, organic 24h
+        // 1. Jupiter Token API v2: ALL Solana launchpads (Pump.fun, LetsBonk, LaunchLab, Meteora DBC, Moonshot, Believe, Boop, DEX)
+        // Polite 280ms spacing prevents HTTP 429 rate-limits.
         val jupEndpoints = listOf(
             "https://lite-api.jup.ag/tokens/v2/recent",
-            "https://lite-api.jup.ag/tokens/v2/toptrending/5m?limit=40",
-            "https://lite-api.jup.ag/tokens/v2/toptrending/1h?limit=40",
-            "https://lite-api.jup.ag/tokens/v2/toptraded/24h?limit=40",
-            "https://lite-api.jup.ag/tokens/v2/toporganicscore/24h?limit=30"
+            "https://lite-api.jup.ag/tokens/v2/toptrending/5m?limit=50",
+            "https://lite-api.jup.ag/tokens/v2/toptrending/1h?limit=50",
+            "https://lite-api.jup.ag/tokens/v2/toptraded/24h?limit=50",
+            "https://lite-api.jup.ag/tokens/v2/toporganicscore/24h?limit=40"
         )
-        for (url in jupEndpoints) {
+        for ((index, url) in jupEndpoints.withIndex()) {
+            if (index > 0) delay(280L)
             val body = getJson(url) ?: continue
-            parseJupiterTokenArray(body, solPriceUsd, onlyPumpOrGraduated = true).forEach { mergeToken(it) }
+            parseJupiterTokenArray(body, solPriceUsd).forEach { mergeToken(it) }
         }
 
-        // 2. Real OG Pump.fun veterans (6m-18m+) fetched LIVE via Jupiter v2 batch + DexScreener
+        // 2. Real OG Pump.fun & Solana veterans (6m-18m+) fetched LIVE
+        delay(280L)
         fetchJupiterTokensByMints(knownOgPumpMints, solPriceUsd).forEach { mergeToken(it) }
         fetchDexScreenerTokensByMints(knownOgPumpMints, solPriceUsd).forEach { mergeToken(it) }
 
-        // 3. GeckoTerminal real live PumpSwap (migrated) & Pump.fun (bonding curve) pools WITH base_token images!
-        fetchGeckoTerminalDexPools("pumpswap", isMigrated = true, solPriceUsd = solPriceUsd).forEach { mergeToken(it) }
-        fetchGeckoTerminalDexPools("pump-fun", isMigrated = false, solPriceUsd = solPriceUsd).forEach { mergeToken(it) }
+        // 3. GeckoTerminal real live PumpSwap (migrated) & Pump.fun (bonding curve) pools WITH base_token images
+        fetchGeckoTerminalDexPools("pumpswap", isMigrated = true, launchpad = LaunchpadFilter.PUMP_FUN.key, solPriceUsd = solPriceUsd)
+            .forEach { mergeToken(it) }
+        delay(350L)
+        fetchGeckoTerminalDexPools("pump-fun", isMigrated = false, launchpad = LaunchpadFilter.PUMP_FUN.key, solPriceUsd = solPriceUsd)
+            .forEach { mergeToken(it) }
 
-        // 4. DexScreener live PumpSwap & Pump.fun search
-        for (q in listOf("pumpswap", "pumpfun")) {
+        // 4. DexScreener live multi-launchpad searches (PumpSwap, LetsBonk, LaunchLab, Moonshot, Meteora)
+        for (q in listOf("pumpswap", "letsbonk", "launchlab", "moonshot", "meteora")) {
             val body = getJson("https://api.dexscreener.com/latest/dex/search?q=$q") ?: continue
             parseDexScreenerPairs(body, solPriceUsd).forEach { mergeToken(it) }
+            delay(150L)
         }
 
-        // 5. Batch-enrich ANY tokens still missing imageUri or real name via Jupiter v2!
+        // 5. Batch-enrich ANY tokens missing imageUri, holderCount, or real name via Jupiter v2
         val needEnrich = result.values
-            .filter { it.imageUri.isBlank() || isPlaceholderName(it.name, it.mint) || isPlaceholderName(it.symbol, it.mint) }
+            .filter {
+                it.imageUri.isBlank() ||
+                    it.holderCount == 0 ||
+                    isPlaceholderName(it.name, it.mint) ||
+                    isPlaceholderName(it.symbol, it.mint)
+            }
             .map { it.mint }
+            .take(60)
         if (needEnrich.isNotEmpty()) {
+            delay(280L)
             fetchJupiterTokensByMints(needEnrich, solPriceUsd).forEach { mergeToken(it) }
         }
 
@@ -168,25 +198,22 @@ class PumpMarketApiClient {
     }
 
     /**
-     * Batch fetches up-to-date real names, symbols, CDN icons, MCaps, prices, and graduation status
-     * for a list of Solana mints using Jupiter Token API v2 (fast, reliable, zero 403s).
+     * Batch fetches up-to-date real names, symbols, CDN icons, MCaps, holders, liquidity,
+     * launchpad, audit info, and graduation status using Jupiter Token API v2.
      */
     suspend fun fetchJupiterTokensByMints(mints: List<String>, solPriceUsd: Double): List<TokenEntity> =
         withContext(Dispatchers.IO) {
             if (mints.isEmpty()) return@withContext emptyList()
             val out = mutableListOf<TokenEntity>()
-            mints.distinct().chunked(20).forEach { chunk ->
+            mints.distinct().chunked(20).forEachIndexed { idx, chunk ->
+                if (idx > 0) delay(280L)
                 val joined = chunk.joinToString(",")
-                val body = getJson("https://lite-api.jup.ag/tokens/v2/search?query=$joined") ?: return@forEach
-                out.addAll(parseJupiterTokenArray(body, solPriceUsd, onlyPumpOrGraduated = false))
+                val body = getJson("https://lite-api.jup.ag/tokens/v2/search?query=$joined") ?: return@forEachIndexed
+                out.addAll(parseJupiterTokenArray(body, solPriceUsd))
             }
             out
         }
 
-    /**
-     * Fetches complete real data (name, symbol, CDN image, price, MCap, graduation pool) for a single mint.
-     * Uses Jupiter v2 first (fastest & 100% CDN icons), then DexScreener, then GeckoTerminal.
-     */
     suspend fun fetchSingleToken(mint: String, solPriceUsd: Double): TokenEntity? = withContext(Dispatchers.IO) {
         if (mint.isBlank()) return@withContext null
 
@@ -204,6 +231,7 @@ class PumpMarketApiClient {
                 marketCapUsd = if (jupToken.marketCapUsd > 0.0) jupToken.marketCapUsd else dexToken.marketCapUsd,
                 marketCapSol = if (jupToken.marketCapSol > 0.0) jupToken.marketCapSol else dexToken.marketCapSol,
                 priceSol = if (jupToken.priceSol > 0.0) jupToken.priceSol else dexToken.priceSol,
+                liquidityUsd = maxOf(jupToken.liquidityUsd, dexToken.liquidityUsd),
                 isMigrated = jupToken.isMigrated || dexToken.isMigrated,
                 bondingCurveProgress = if (jupToken.isMigrated || dexToken.isMigrated) 100.0 else maxOf(jupToken.bondingCurveProgress, dexToken.bondingCurveProgress)
             )
@@ -211,7 +239,6 @@ class PumpMarketApiClient {
         if (jupToken != null) return@withContext jupToken
         if (dexToken != null) return@withContext dexToken
 
-        // Final fallback: GeckoTerminal token info
         fetchGeckoSingleToken(mint, solPriceUsd)
     }
 
@@ -236,10 +263,6 @@ class PumpMarketApiClient {
             out.values.toList()
         }
 
-    /**
-     * Fetches real historical OHLCV candlesticks using GeckoTerminal Solana pool OHLCV + real pool trades.
-     * Works for both bonding curve (pump-fun) and graduated (pumpswap / raydium) tokens!
-     */
     suspend fun fetchHistoricalCandles(
         mint: String,
         knownPoolAddress: String,
@@ -253,7 +276,6 @@ class PumpMarketApiClient {
             emptyList()
         }
 
-        // For 1s / 15s sub-minute intervals, build exact candles from real on-chain trades if available
         if (timeframe.seconds < 60L && realTrades.size >= 3) {
             val subMinCandles = buildCandlesFromTrades(realTrades, timeframe.seconds)
             if (subMinCandles.isNotEmpty()) {
@@ -261,7 +283,6 @@ class PumpMarketApiClient {
             }
         }
 
-        // Real OHLCV candlesticks from GeckoTerminal pool endpoint
         val ohlcv = if (!poolAddr.isNullOrBlank()) {
             fetchGeckoPoolOhlcv(poolAddr, timeframe, solPriceUsd)
         } else {
@@ -272,7 +293,6 @@ class PumpMarketApiClient {
             return@withContext ohlcv to realTrades
         }
 
-        // Fallback: build candles from fetched real trades
         val fromTrades = buildCandlesFromTrades(realTrades, timeframe.seconds)
         fromTrades to realTrades
     }
@@ -306,7 +326,6 @@ class PumpMarketApiClient {
         }
         poolAddressCache[mint]?.let { return it }
 
-        // Try DexScreener pairAddress first (higher rate limits than GeckoTerminal)
         getJson("https://api.dexscreener.com/tokens/v1/solana/$mint")?.let { body ->
             val addr = runCatching {
                 val arr = if (body.trim().startsWith("[")) JSONArray(body) else JSONObject(body).optJSONArray("pairs")
@@ -320,7 +339,6 @@ class PumpMarketApiClient {
             }
         }
 
-        // Fallback: GeckoTerminal token pools lookup
         getJson("https://api.geckoterminal.com/api/v2/networks/solana/tokens/$mint/pools?page=1")?.let { body ->
             val addr = runCatching {
                 val data = JSONObject(body).optJSONArray("data")
@@ -432,6 +450,7 @@ class PumpMarketApiClient {
     private fun fetchGeckoTerminalDexPools(
         dexSlug: String,
         isMigrated: Boolean,
+        launchpad: String,
         solPriceUsd: Double
     ): List<TokenEntity> {
         val url = "https://api.geckoterminal.com/api/v2/networks/solana/dexes/$dexSlug/pools?page=1&include=base_token"
@@ -482,6 +501,7 @@ class PumpMarketApiClient {
                     val mcapSol = if (safeSolUsd > 0.0) mcapUsd / safeSolUsd else 0.0
                     val vol24hUsd = attr.optJSONObject("volume_usd")?.optString("h24", "0")?.toDoubleOrNull() ?: 0.0
                     val volSol = if (safeSolUsd > 0.0) vol24hUsd / safeSolUsd else 0.0
+                    val liqUsd = attr.optString("reserve_in_usd", "0").toDoubleOrNull() ?: 0.0
                     val txH24 = attr.optJSONObject("transactions")?.optJSONObject("h24")
                     val buys = txH24?.optInt("buys", 0) ?: 0
                     val sells = txH24?.optInt("sells", 0) ?: 0
@@ -514,7 +534,9 @@ class PumpMarketApiClient {
                             buyCount = buys,
                             sellCount = sells,
                             source = "geckoterminal_$dexSlug",
-                            indexedAtMillis = now
+                            indexedAtMillis = now,
+                            launchpad = LaunchpadFilter.normalizeRaw(launchpad, mint, dexSlug),
+                            liquidityUsd = liqUsd
                         )
                     )
                 }
@@ -539,6 +561,7 @@ class PumpMarketApiClient {
                 ?: (priceUsd * BondingCurveMath.DEFAULT_TOTAL_SUPPLY)
             val mcapSol = if (safeSolUsd > 0.0) mcapUsd / safeSolUsd else 0.0
             val vol24hUsd = attr.optJSONObject("volume_usd")?.optString("h24", "0")?.toDoubleOrNull() ?: 0.0
+            val liqUsd = attr.optString("total_reserve_in_usd", "0").toDoubleOrNull() ?: 0.0
             TokenEntity(
                 mint = mint,
                 name = name.ifBlank { symbol },
@@ -557,15 +580,16 @@ class PumpMarketApiClient {
                 totalSupply = BondingCurveMath.DEFAULT_TOTAL_SUPPLY,
                 isMigrated = true,
                 source = "geckoterminal",
-                indexedAtMillis = now
+                indexedAtMillis = now,
+                launchpad = LaunchpadFilter.normalizeRaw("", mint, ""),
+                liquidityUsd = liqUsd
             )
         }.getOrNull()
     }
 
     private fun parseJupiterTokenArray(
         body: String,
-        solPriceUsd: Double,
-        onlyPumpOrGraduated: Boolean
+        solPriceUsd: Double
     ): List<TokenEntity> {
         val safeSolUsd = if (solPriceUsd > 1.0) solPriceUsd else 180.0
         val now = System.currentTimeMillis()
@@ -577,13 +601,19 @@ class PumpMarketApiClient {
                     val mint = obj.optString("id", "")
                     if (mint.isBlank() || mint == "So11111111111111111111111111111111111111112") continue
 
-                    val launchpad = obj.optString("launchpad", "").lowercase()
-                    val isPump = launchpad.contains("pump") || mint.endsWith("pump")
+                    val rawLaunchpad = obj.optString("launchpad", "")
+                    val normalizedLaunchpad = LaunchpadFilter.normalizeRaw(rawLaunchpad, mint)
                     val graduatedPool = obj.optString("graduatedPool", "")
                     val graduatedAt = obj.optString("graduatedAt", "")
-                    val isMigrated = graduatedPool.isNotBlank() || graduatedAt.isNotBlank() || (!isPump && obj.optDouble("liquidity", 0.0) > 10_000.0)
+                    val liquidityUsd = obj.optDouble("liquidity", 0.0).takeIf { !it.isNaN() && it > 0.0 } ?: 0.0
+                    val explicitCurve = if (obj.has("bondingCurve") && !obj.isNull("bondingCurve")) {
+                        obj.optDouble("bondingCurve", -1.0).takeIf { !it.isNaN() && it >= 0.0 }
+                    } else null
 
-                    if (onlyPumpOrGraduated && !isPump) continue
+                    val isMigrated = graduatedPool.isNotBlank() ||
+                        graduatedAt.isNotBlank() ||
+                        (explicitCurve != null && explicitCurve >= 99.9) ||
+                        (normalizedLaunchpad == LaunchpadFilter.DEX.key && liquidityUsd > 2_500.0)
 
                     val name = obj.optString("name", "").trim()
                     val symbol = obj.optString("symbol", "").trim()
@@ -610,6 +640,15 @@ class PumpMarketApiClient {
                     val buys = activeStats?.optInt("numBuys", 0) ?: 0
                     val sells = activeStats?.optInt("numSells", 0) ?: 0
 
+                    val holderCount = obj.optInt("holderCount", 0).coerceAtLeast(0)
+                    val organicScore = obj.optDouble("organicScore", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
+                    val isVerified = obj.optBoolean("isVerified", false)
+                    val auditObj = obj.optJSONObject("audit")
+                    val mintAuthDisabled = auditObj?.optBoolean("mintAuthorityDisabled", true) ?: true
+                    val freezeAuthDisabled = auditObj?.optBoolean("freezeAuthorityDisabled", true) ?: true
+                    val topHoldersPct = auditObj?.optDouble("topHoldersPercentage", 0.0)
+                        ?.takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0
+
                     val firstPoolObj = obj.optJSONObject("firstPool")
                     val createdIso = firstPoolObj?.optString("createdAt", "").orEmpty()
                         .ifBlank { obj.optString("createdAt", "") }
@@ -619,9 +658,6 @@ class PumpMarketApiClient {
                     val poolAddr = graduatedPool.ifBlank { firstPoolObj?.optString("id", "").orEmpty() }
                     if (poolAddr.length >= 30) poolAddressCache[mint] = poolAddr
 
-                    val explicitCurve = if (obj.has("bondingCurve") && !obj.isNull("bondingCurve")) {
-                        obj.optDouble("bondingCurve", -1.0).takeIf { !it.isNaN() && it >= 0.0 }
-                    } else null
                     val (vSol, vTokens, progress) = computeCurveReservesAndProgress(mcapSol, priceSol, isMigrated, explicitCurve)
 
                     add(
@@ -650,7 +686,15 @@ class PumpMarketApiClient {
                             website = obj.optString("website", ""),
                             telegram = obj.optString("telegram", ""),
                             source = "jupiter_v2",
-                            indexedAtMillis = now
+                            indexedAtMillis = now,
+                            launchpad = normalizedLaunchpad,
+                            liquidityUsd = liquidityUsd,
+                            holderCount = holderCount,
+                            topHoldersPercent = topHoldersPct,
+                            organicScore = organicScore,
+                            mintAuthDisabled = mintAuthDisabled,
+                            freezeAuthDisabled = freezeAuthDisabled,
+                            isVerified = isVerified
                         )
                     )
                 }
@@ -689,6 +733,7 @@ class PumpMarketApiClient {
                     val mcapSol = if (safeSolUsd > 0.0) mcapUsd / safeSolUsd else 0.0
                     val vol24hUsd = pair.optJSONObject("volume")?.optDouble("h24", 0.0)?.takeIf { !it.isNaN() } ?: 0.0
                     val volSol = if (safeSolUsd > 0.0) vol24hUsd / safeSolUsd else 0.0
+                    val liqUsd = pair.optJSONObject("liquidity")?.optDouble("usd", 0.0)?.takeIf { !it.isNaN() && it > 0.0 } ?: 0.0
 
                     val txns = pair.optJSONObject("txns")?.optJSONObject("h24")
                     val buys = txns?.optInt("buys", 0) ?: 0
@@ -704,11 +749,12 @@ class PumpMarketApiClient {
                     val info = pair.optJSONObject("info")
                     val imageUrl = IpfsImageResolver.normalizeUrl(info?.optString("imageUrl", ""))
                     val dexId = pair.optString("dexId", "").lowercase()
-                    val isPumpCurveOnly = dexId == "pumpfun"
-                    val isMigrated = !isPumpCurveOnly
+                    val isCurveOnly = dexId == "pumpfun" || dexId == "moonshot" || dexId == "launchlab"
+                    val isMigrated = !isCurveOnly
                     val pairAddr = pair.optString("pairAddress", "")
                     if (pairAddr.length >= 30) poolAddressCache[mint] = pairAddr
 
+                    val normalizedLaunchpad = LaunchpadFilter.normalizeRaw("", mint, dexId)
                     val (vSol, vTokens, progress) = computeCurveReservesAndProgress(mcapSol, priceNative, isMigrated, null)
 
                     var website = ""
@@ -752,7 +798,9 @@ class PumpMarketApiClient {
                             website = website,
                             telegram = telegram,
                             source = "dexscreener",
-                            indexedAtMillis = now
+                            indexedAtMillis = now,
+                            launchpad = normalizedLaunchpad,
+                            liquidityUsd = liqUsd
                         )
                     )
                 }
@@ -760,10 +808,6 @@ class PumpMarketApiClient {
         }.getOrDefault(emptyList())
     }
 
-    /**
-     * Exact Pump.fun bonding curve reserve reconstruction from MCap(SOL):
-     * k = 30 SOL * 1.073B tokens = 32.19B -> mcapSol = (vSol^2 / 32.19) -> vSol = sqrt(mcapSol * 32.19).
-     */
     private fun computeCurveReservesAndProgress(
         mcapSol: Double,
         priceSol: Double,
@@ -837,7 +881,7 @@ class PumpMarketApiClient {
             val request = Request.Builder()
                 .url(url)
                 .header("Accept", "application/json")
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) BravexoTerminal/1.0")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) BravexoTerminal/2.0")
                 .build()
             httpClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) return null

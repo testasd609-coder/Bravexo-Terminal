@@ -28,20 +28,23 @@ interface TokenDao {
     @Query("SELECT * FROM tokens WHERE mint = :mint LIMIT 1")
     suspend fun getByMint(mint: String): TokenEntity?
 
+    @Query("SELECT * FROM tokens WHERE mint IN (:mints)")
+    suspend fun getByMints(mints: List<String>): List<TokenEntity>
+
     @Query("SELECT * FROM tokens WHERE mint = :mint LIMIT 1")
     fun observeByMint(mint: String): Flow<TokenEntity?>
 
     @Query("SELECT * FROM tokens ORDER BY lastTradeAtMillis DESC LIMIT :limit")
-    fun observeRecentTokens(limit: Int = 300): Flow<List<TokenEntity>>
+    fun observeRecentTokens(limit: Int = 500): Flow<List<TokenEntity>>
 
     @Query("SELECT * FROM tokens WHERE isMigrated = 0 AND bondingCurveProgress < 65.0 AND name != '' AND symbol != '' ORDER BY createdAtMillis DESC LIMIT :limit")
-    fun observeNewPairs(limit: Int = 150): Flow<List<TokenEntity>>
+    fun observeNewPairs(limit: Int = 220): Flow<List<TokenEntity>>
 
     @Query("SELECT * FROM tokens WHERE isMigrated = 0 AND bondingCurveProgress >= 65.0 AND name != '' AND symbol != '' ORDER BY bondingCurveProgress DESC, lastTradeAtMillis DESC LIMIT :limit")
-    fun observeAlmostBonded(limit: Int = 150): Flow<List<TokenEntity>>
+    fun observeAlmostBonded(limit: Int = 220): Flow<List<TokenEntity>>
 
     @Query("SELECT * FROM tokens WHERE isMigrated = 1 AND name != '' AND symbol != '' ORDER BY marketCapUsd DESC, lastTradeAtMillis DESC LIMIT :limit")
-    fun observeMigrated(limit: Int = 180): Flow<List<TokenEntity>>
+    fun observeMigrated(limit: Int = 260): Flow<List<TokenEntity>>
 
     @Query(
         """
@@ -65,6 +68,7 @@ interface TokenDao {
         SELECT * FROM tokens
         WHERE (:query = '' OR LOWER(name) LIKE '%' || LOWER(:query) || '%' OR LOWER(symbol) LIKE '%' || LOWER(:query) || '%' OR LOWER(mint) LIKE '%' || LOWER(:query) || '%')
           AND (:statusFilter = 'ALL' OR (:statusFilter = 'MIGRATED' AND isMigrated = 1) OR (:statusFilter = 'BONDING' AND isMigrated = 0))
+          AND (:launchpadFilter = 'ALL' OR launchpad = :launchpadFilter)
           AND (:maxCreatedAt IS NULL OR createdAtMillis <= :maxCreatedAt)
           AND (:minCreatedAt IS NULL OR createdAtMillis >= :minCreatedAt)
         ORDER BY
@@ -80,6 +84,7 @@ interface TokenDao {
     fun queryDatabasePage(
         query: String,
         statusFilter: String,
+        launchpadFilter: String,
         maxCreatedAt: Long?,
         minCreatedAt: Long?,
         sortMode: String,
@@ -92,6 +97,7 @@ interface TokenDao {
         SELECT COUNT(*) FROM tokens
         WHERE (:query = '' OR LOWER(name) LIKE '%' || LOWER(:query) || '%' OR LOWER(symbol) LIKE '%' || LOWER(:query) || '%' OR LOWER(mint) LIKE '%' || LOWER(:query) || '%')
           AND (:statusFilter = 'ALL' OR (:statusFilter = 'MIGRATED' AND isMigrated = 1) OR (:statusFilter = 'BONDING' AND isMigrated = 0))
+          AND (:launchpadFilter = 'ALL' OR launchpad = :launchpadFilter)
           AND (:maxCreatedAt IS NULL OR createdAtMillis <= :maxCreatedAt)
           AND (:minCreatedAt IS NULL OR createdAtMillis >= :minCreatedAt)
         """
@@ -99,6 +105,7 @@ interface TokenDao {
     fun countDatabaseMatches(
         query: String,
         statusFilter: String,
+        launchpadFilter: String,
         maxCreatedAt: Long?,
         minCreatedAt: Long?
     ): Flow<Int>

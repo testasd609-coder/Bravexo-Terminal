@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,8 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CandlestickChart
+import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircleOutline
@@ -51,7 +54,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,14 +70,20 @@ import com.example.data.local.entity.PositionEntity
 import com.example.data.local.entity.TokenEntity
 import com.example.data.local.entity.TradeFillEntity
 import com.example.data.local.entity.WalletStateEntity
+import com.example.domain.model.DisplayCurrency
 import com.example.ui.components.BravexoFormat
+import com.example.ui.components.CircularCurveTokenAvatar
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LaunchpadBadge
+import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.TokenAvatar
+import com.example.ui.theme.BravexoAuroraViolet
 import com.example.ui.theme.BravexoBgDeep
+import com.example.ui.theme.BravexoBrandBlue
+import com.example.ui.theme.BravexoBrandTeal
 import com.example.ui.theme.BravexoBuyGreen
 import com.example.ui.theme.BravexoBuyGreenDim
 import com.example.ui.theme.BravexoGlassBorder
-import com.example.ui.theme.BravexoGlassBorderBright
 import com.example.ui.theme.BravexoGlassFill
 import com.example.ui.theme.BravexoIceLight
 import com.example.ui.theme.BravexoIcePrimary
@@ -89,6 +103,7 @@ import java.util.Locale
 fun PortfolioScreen(
     wallet: WalletStateEntity,
     solPriceUsd: Double,
+    displayCurrency: DisplayCurrency = DisplayCurrency.SOL,
     totalPortfolioSol: Double,
     unrealizedPnlSol: Double,
     positions: List<PositionEntity>,
@@ -96,6 +111,8 @@ fun PortfolioScreen(
     actionLogs: List<ActionLogEntity>,
     tokensByMint: Map<String, TokenEntity>,
     scrollResetCounter: Int,
+    onToggleCurrency: () -> Unit = {},
+    onOpenSwap: () -> Unit = {},
     onSellPercent: (PositionEntity, Double) -> Unit,
     onOpenChart: (String) -> Unit,
     onReplayClip: (TradeFillEntity) -> Unit
@@ -128,58 +145,145 @@ fun PortfolioScreen(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 4 KPI Tiles (2x2 Grid)
-        item(key = "portfolio_kpis") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 1. HOLOGRAPHIC EQUITY VAULT HERO + CIRCULAR WIN RATE GAUGE
+        item(key = "portfolio_kpis", contentType = "portfolio_hero") {
+            NeonGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 22.dp,
+                accentStart = BravexoBrandBlue,
+                accentEnd = BravexoBrandTeal,
+                contentPadding = 14.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountBalanceWallet,
+                                contentDescription = null,
+                                tint = BravexoBrandTeal,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "EQUITY VAULT",
+                                style = MonoMetricSmall,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.4.sp,
+                                color = BravexoBrandTeal
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            text = BravexoFormat.formatCurrencyAmount(totalPortfolioSol, solPriceUsd, displayCurrency, 3),
+                            style = MonoMetricLarge,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = BravexoTextPrimary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "${BravexoFormat.formatSecondaryCurrencyAmount(totalPortfolioSol, solPriceUsd, displayCurrency, 3)}  |  SOL ${String.format(Locale.US, "%.2f", wallet.solBalance)}",
+                            style = MonoMetricSmall,
+                            fontSize = 10.5.sp,
+                            color = BravexoIceLight
+                        )
+                        Text(
+                            text = "USDC: $${String.format(Locale.US, "%.2f", wallet.usdcBalance)}",
+                            style = MonoMetricSmall,
+                            fontSize = 10.sp,
+                            color = BravexoBuyGreen
+                        )
+                    }
+
+                    // Circular Win Rate Gauge
+                    WinRateGaugeRing(
+                        winRatePct = winRate,
+                        wins = wins,
+                        losses = closedSells.size - wins
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Quick Actions: Swap SOL/USDC & Switch Currency View
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onOpenSwap,
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(38.dp)
+                            .testTag("portfolio_open_swap_button"),
+                        shape = RoundedCornerShape(11.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BravexoBrandTeal,
+                            contentColor = BravexoBgDeep
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                    ) {
+                        Icon(Icons.Rounded.CurrencyExchange, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Konwertuj SOL/USDC", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    OutlinedButton(
+                        onClick = onToggleCurrency,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .testTag("portfolio_currency_toggle"),
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.dp, BravexoBrandBlue),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = "Widok: ${displayCurrency.label}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BravexoIceLight,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Dual Luminous PnL Tiles
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PortfolioKpiCard(
-                        title = "Total Portfolio",
-                        mainVal = BravexoFormat.formatSol(totalPortfolioSol, 3),
-                        subVal = BravexoFormat.formatUsdCompact(totalPortfolioSol * solPriceUsd),
-                        accent = BravexoIceLight,
-                        modifier = Modifier.weight(1f)
-                    )
-                    PortfolioKpiCard(
                         title = "Unrealized PnL",
-                        mainVal = BravexoFormat.formatSignedSol(unrealizedPnlSol, 3),
-                        subVal = BravexoFormat.formatSignedUsd(unrealizedPnlSol * solPriceUsd),
+                        mainVal = BravexoFormat.formatSignedCurrencyAmount(unrealizedPnlSol, solPriceUsd, displayCurrency, 3),
+                        subVal = BravexoFormat.formatSignedSecondaryCurrencyAmount(unrealizedPnlSol, solPriceUsd, displayCurrency, 3),
                         accent = if (unrealizedPnlSol >= 0.0) BravexoBuyGreen else BravexoSellRose,
                         modifier = Modifier.weight(1f)
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     PortfolioKpiCard(
                         title = "Realized PnL",
-                        mainVal = BravexoFormat.formatSignedSol(wallet.realizedPnlSol, 3),
-                        subVal = BravexoFormat.formatSignedUsd(wallet.realizedPnlSol * solPriceUsd),
+                        mainVal = BravexoFormat.formatSignedCurrencyAmount(wallet.realizedPnlSol, solPriceUsd, displayCurrency, 3),
+                        subVal = BravexoFormat.formatSignedSecondaryCurrencyAmount(wallet.realizedPnlSol, solPriceUsd, displayCurrency, 3),
                         accent = if (wallet.realizedPnlSol >= 0.0) BravexoBuyGreen else BravexoSellRose,
-                        modifier = Modifier.weight(1f)
-                    )
-                    PortfolioKpiCard(
-                        title = "Win Rate",
-                        mainVal = "${String.format(Locale.US, "%.1f", winRate)}%",
-                        subVal = "$wins W / ${closedSells.size - wins} L (${closedSells.size} sells)",
-                        accent = if (winRate >= 50.0) BravexoBuyGreen else BravexoWarnAmber,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        // 3 Sub-Tabs Switcher
-        item(key = "portfolio_subtabs") {
+        // 2. CYBER-GLASS 3 SUB-TABS SWITCHER
+        item(key = "portfolio_subtabs", contentType = "portfolio_tabs") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(15.dp))
                     .background(BravexoGlassFill)
-                    .border(1.dp, BravexoGlassBorder, RoundedCornerShape(14.dp))
+                    .border(1.dp, BravexoGlassBorder, RoundedCornerShape(15.dp))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -193,15 +297,31 @@ fun PortfolioScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) BravexoIcePrimary.copy(alpha = 0.22f) else BravexoBgDeep.copy(alpha = 0.35f))
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(
+                                if (selected) {
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            BravexoBrandBlue.copy(alpha = 0.30f),
+                                            BravexoBrandTeal.copy(alpha = 0.24f)
+                                        )
+                                    )
+                                } else {
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            BravexoBgDeep.copy(alpha = 0.4f),
+                                            BravexoBgDeep.copy(alpha = 0.4f)
+                                        )
+                                    )
+                                }
+                            )
                             .border(
-                                0.8.dp,
-                                if (selected) BravexoIcePrimary else BravexoGlassBorder.copy(alpha = 0.3f),
-                                RoundedCornerShape(10.dp)
+                                width = if (selected) 1.dp else 0.6.dp,
+                                color = if (selected) BravexoBrandTeal else BravexoGlassBorder.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(11.dp)
                             )
                             .clickable { subTab = idx }
-                            .padding(vertical = 9.dp, horizontal = 4.dp)
+                            .padding(vertical = 10.dp, horizontal = 4.dp)
                             .testTag("portfolio_subtab_$idx"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -209,7 +329,8 @@ fun PortfolioScreen(
                             text = label,
                             style = MaterialTheme.typography.labelMedium,
                             fontSize = 11.sp,
-                            color = if (selected) BravexoIceLight else BravexoTextSecondary,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) BravexoTextPrimary else BravexoTextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -220,9 +341,8 @@ fun PortfolioScreen(
 
         when (subTab) {
             0 -> {
-                // OPEN POSITIONS
                 if (positions.isEmpty()) {
-                    item(key = "positions_empty") {
+                    item(key = "positions_empty", contentType = "empty") {
                         GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 22.dp) {
                             Text(
                                 text = "Brak otwartych pozycji",
@@ -238,12 +358,17 @@ fun PortfolioScreen(
                         }
                     }
                 } else {
-                    items(items = positions, key = { it.mint }) { pos ->
+                    items(
+                        items = positions,
+                        key = { it.mint },
+                        contentType = { "open_position" }
+                    ) { pos ->
                         val liveTok = tokensByMint[pos.mint]
                         OpenPositionCard(
                             position = pos,
                             liveToken = liveTok,
                             solPriceUsd = solPriceUsd,
+                            displayCurrency = displayCurrency,
                             onOpenChart = { onOpenChart(pos.mint) },
                             onSell25 = { onSellPercent(pos, 25.0) },
                             onSell50 = { onSellPercent(pos, 50.0) },
@@ -254,17 +379,16 @@ fun PortfolioScreen(
             }
 
             1 -> {
-                // TRADE HISTORY
-                item(key = "history_filters") {
+                item(key = "history_filters", contentType = "history_filters") {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterPillChip("All", historyFilter == "ALL") { historyFilter = "ALL" }
+                        FilterPillChip("All", historyFilter == "ALL", BravexoBrandTeal) { historyFilter = "ALL" }
                         FilterPillChip("Buys", historyFilter == "BUY", BravexoBuyGreen) { historyFilter = "BUY" }
                         FilterPillChip("Sells", historyFilter == "SELL", BravexoSellRose) { historyFilter = "SELL" }
                     }
                 }
 
                 if (filteredFills.isEmpty()) {
-                    item(key = "history_empty") {
+                    item(key = "history_empty", contentType = "empty") {
                         GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 22.dp) {
                             Text(
                                 text = "Brak transakcji w historii",
@@ -280,9 +404,15 @@ fun PortfolioScreen(
                         }
                     }
                 } else {
-                    items(items = filteredFills, key = { it.id }) { fill ->
+                    items(
+                        items = filteredFills,
+                        key = { it.id },
+                        contentType = { "trade_history" }
+                    ) { fill ->
                         TradeHistoryCard(
                             fill = fill,
+                            solPriceUsd = solPriceUsd,
+                            displayCurrency = displayCurrency,
                             onOpenChart = { onOpenChart(fill.mint) },
                             onReplayClip = { onReplayClip(fill) }
                         )
@@ -291,9 +421,8 @@ fun PortfolioScreen(
             }
 
             else -> {
-                // ACTION LOG (.db)
                 if (actionLogs.isEmpty()) {
-                    item(key = "logs_empty") {
+                    item(key = "logs_empty", contentType = "empty") {
                         GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 22.dp) {
                             Text(
                                 text = "Dziennik akcji jest pusty",
@@ -303,7 +432,11 @@ fun PortfolioScreen(
                         }
                     }
                 } else {
-                    items(items = actionLogs, key = { it.id }) { log ->
+                    items(
+                        items = actionLogs,
+                        key = { it.id },
+                        contentType = { "action_log" }
+                    ) { log ->
                         ActionLogCard(
                             log = log,
                             onClickMint = { mint -> onOpenChart(mint) }
@@ -316,6 +449,76 @@ fun PortfolioScreen(
 }
 
 @Composable
+private fun WinRateGaugeRing(
+    winRatePct: Double,
+    wins: Int,
+    losses: Int
+) {
+    val sweep = (winRatePct.coerceIn(0.0, 100.0) * 3.6).toFloat()
+    val ringColor = when {
+        wins + losses == 0 -> BravexoBrandBlue
+        winRatePct >= 50.0 -> BravexoBuyGreen
+        else -> BravexoWarnAmber
+    }
+
+    Box(
+        modifier = Modifier.size(78.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = 6.dp.toPx()
+            val inset = strokePx / 2f
+            val arcSize = Size(size.width - strokePx, size.height - strokePx)
+
+            drawArc(
+                color = BravexoMidnight,
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+            if (sweep > 0f) {
+                drawArc(
+                    color = ringColor.copy(alpha = 0.28f),
+                    startAngle = -90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = strokePx * 1.9f, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(listOf(ringColor, BravexoBrandTeal, ringColor)),
+                    startAngle = -90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "${String.format(Locale.US, "%.0f", winRatePct)}%",
+                style = MonoMetricMedium,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = ringColor
+            )
+            Text(
+                text = "${wins}W/${losses}L",
+                style = MonoMetricSmall,
+                fontSize = 8.5.sp,
+                color = BravexoTextSecondary
+            )
+        }
+    }
+}
+
+@Composable
 private fun PortfolioKpiCard(
     title: String,
     mainVal: String,
@@ -323,7 +526,13 @@ private fun PortfolioKpiCard(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    GlassCard(modifier = modifier, cornerRadius = 14.dp, contentPadding = 11.dp) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(BravexoBgDeep.copy(alpha = 0.65f))
+            .border(0.9.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 11.dp, vertical = 9.dp)
+    ) {
         Text(
             text = title,
             style = MaterialTheme.typography.bodySmall,
@@ -331,11 +540,12 @@ private fun PortfolioKpiCard(
             color = BravexoTextSecondary,
             maxLines = 1
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = mainVal,
             style = MonoMetricLarge,
-            fontSize = 16.sp,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
             color = accent,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -356,6 +566,7 @@ private fun OpenPositionCard(
     position: PositionEntity,
     liveToken: TokenEntity?,
     solPriceUsd: Double,
+    displayCurrency: DisplayCurrency = DisplayCurrency.SOL,
     onOpenChart: () -> Unit,
     onSell25: () -> Unit,
     onSell50: () -> Unit,
@@ -368,13 +579,14 @@ private fun OpenPositionCard(
     val roiPct = if (position.totalCostSol > 0.0) (unrealizedSol / position.totalCostSol) * 100.0 else 0.0
     val isProfit = unrealizedSol >= 0.0
     val pnlAccent = if (isProfit) BravexoBuyGreen else BravexoSellRose
+    val pnlDim = if (isProfit) BravexoBuyGreenDim else BravexoSellRoseDim
 
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("position_card_${position.symbol}"),
-        cornerRadius = 16.dp,
-        borderColor = pnlAccent.copy(alpha = 0.4f),
+        cornerRadius = 18.dp,
+        borderColor = pnlAccent.copy(alpha = 0.45f),
         contentPadding = 12.dp
     ) {
         Row(
@@ -383,18 +595,31 @@ private fun OpenPositionCard(
                 .clickable(onClick = onOpenChart),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TokenAvatar(
+            CircularCurveTokenAvatar(
                 imageUri = liveToken?.imageUri?.ifBlank { position.imageUri } ?: position.imageUri,
                 symbol = position.symbol,
-                size = 42.dp
+                launchpad = liveToken?.launchpad ?: "pump.fun",
+                progressPercent = liveToken?.bondingCurveProgress ?: 100.0,
+                isMigrated = liveToken?.isMigrated ?: false,
+                size = 48.dp
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = position.symbol,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = BravexoTextPrimary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = position.symbol,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = BravexoTextPrimary
+                    )
+                    if (liveToken != null) {
+                        LaunchpadBadge(launchpadKey = liveToken.launchpad)
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "${BravexoFormat.formatTokensCompact(position.tokenAmount)} tok  |  MC ${BravexoFormat.formatUsdCompact(liveMcapUsd)}",
                     style = MonoMetricSmall,
@@ -406,22 +631,32 @@ private fun OpenPositionCard(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = BravexoFormat.formatSol(valueSol, 3),
+                    text = BravexoFormat.formatCurrencyAmount(valueSol, solPriceUsd, displayCurrency, 3),
                     style = MonoMetricMedium,
+                    fontWeight = FontWeight.Bold,
                     color = BravexoTextPrimary
                 )
-                Text(
-                    text = "${BravexoFormat.formatSignedSol(unrealizedSol, 3)} (${if (roiPct >= 0) "+" else ""}${String.format(Locale.US, "%.1f", roiPct)}%)",
-                    style = MonoMetricSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = pnlAccent
-                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(pnlDim)
+                        .border(0.7.dp, pnlAccent.copy(alpha = 0.5f), RoundedCornerShape(7.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "${BravexoFormat.formatSignedCurrencyAmount(unrealizedSol, solPriceUsd, displayCurrency, 3)} (${if (roiPct >= 0) "+" else ""}${String.format(Locale.US, "%.1f", roiPct)}%)",
+                        style = MonoMetricSmall,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = pnlAccent
+                    )
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Direct mobile Sell 25% / Sell 50% / Sell 100% buttons — zero horizontal scrolling!
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -430,40 +665,40 @@ private fun OpenPositionCard(
                 onClick = onSell25,
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(38.dp)
                     .testTag("pos_sell_25_${position.symbol}"),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(11.dp),
                 border = BorderStroke(1.dp, BravexoSellRose.copy(alpha = 0.55f)),
                 contentPadding = PaddingValues(0.dp)
             ) {
-                Text("Sell 25%", color = BravexoSellRose, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text("Sell 25%", color = BravexoSellRose, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
             OutlinedButton(
                 onClick = onSell50,
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(38.dp)
                     .testTag("pos_sell_50_${position.symbol}"),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, BravexoSellRose.copy(alpha = 0.72f)),
+                shape = RoundedCornerShape(11.dp),
+                border = BorderStroke(1.dp, BravexoSellRose.copy(alpha = 0.78f)),
                 contentPadding = PaddingValues(0.dp)
             ) {
-                Text("Sell 50%", color = BravexoSellRose, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text("Sell 50%", color = BravexoSellRose, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
             Button(
                 onClick = onSell100,
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(38.dp)
                     .testTag("pos_sell_100_${position.symbol}"),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(11.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = BravexoSellRose,
                     contentColor = BravexoBgDeep
                 ),
                 contentPadding = PaddingValues(0.dp)
             ) {
-                Text("Sell 100%", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Sell 100%", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
     }
@@ -472,6 +707,8 @@ private fun OpenPositionCard(
 @Composable
 private fun TradeHistoryCard(
     fill: TradeFillEntity,
+    solPriceUsd: Double = 180.0,
+    displayCurrency: DisplayCurrency = DisplayCurrency.SOL,
     onOpenChart: () -> Unit,
     onReplayClip: () -> Unit
 ) {
@@ -483,14 +720,15 @@ private fun TradeHistoryCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpenChart),
-        cornerRadius = 14.dp,
+        cornerRadius = 15.dp,
+        borderColor = sideColor.copy(alpha = 0.35f),
         contentPadding = 11.dp
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TokenAvatar(imageUri = fill.imageUri, symbol = fill.symbol, size = 36.dp)
+            TokenAvatar(imageUri = fill.imageUri, symbol = fill.symbol, size = 38.dp)
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -499,8 +737,9 @@ private fun TradeHistoryCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(sideBg)
+                            .border(0.6.dp, sideColor.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
@@ -514,6 +753,7 @@ private fun TradeHistoryCard(
                     Text(
                         text = fill.symbol,
                         style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                         color = BravexoTextPrimary
                     )
                     Text(
@@ -523,9 +763,9 @@ private fun TradeHistoryCard(
                         color = BravexoTextMuted
                     )
                 }
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = "${String.format(Locale.US, "%.4f", fill.solAmount)} SOL  |  MC ${BravexoFormat.formatUsdCompact(fill.marketCapUsd)}",
+                    text = "${BravexoFormat.formatCurrencyAmount(fill.solAmount, solPriceUsd, displayCurrency, 4)}  |  MC ${BravexoFormat.formatUsdCompact(fill.marketCapUsd)}",
                     style = MonoMetricSmall,
                     fontSize = 11.sp,
                     color = BravexoTextSecondary
@@ -539,15 +779,16 @@ private fun TradeHistoryCard(
                         text = "${if (fill.roiPercent >= 0) "+" else ""}${String.format(Locale.US, "%.1f", fill.roiPercent)}%",
                         style = MonoMetricMedium,
                         fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
                         color = pnlColor
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Surface(
                         onClick = onReplayClip,
                         modifier = Modifier.testTag("replay_clip_${fill.id}"),
-                        shape = RoundedCornerShape(8.dp),
-                        color = BravexoIcePrimary.copy(alpha = 0.2f),
-                        border = BorderStroke(0.8.dp, BravexoGlassBorderBright)
+                        shape = RoundedCornerShape(9.dp),
+                        color = BravexoBrandBlue.copy(alpha = 0.22f),
+                        border = BorderStroke(0.9.dp, BravexoBrandTeal)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -556,11 +797,11 @@ private fun TradeHistoryCard(
                             Icon(
                                 imageVector = Icons.Rounded.PlayCircleOutline,
                                 contentDescription = "Odtworz klip",
-                                tint = BravexoIceLight,
+                                tint = BravexoBrandTeal,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
-                            Text("Clip", style = MonoMetricSmall, color = BravexoIceLight)
+                            Text("Clip", style = MonoMetricSmall, fontWeight = FontWeight.Bold, color = BravexoTextPrimary)
                         }
                     }
                 }
@@ -577,13 +818,15 @@ private fun ActionLogCard(
     val (icon, tint) = when (log.actionType) {
         "BUY" -> Icons.Rounded.TrendingUp to BravexoBuyGreen
         "SELL" -> Icons.Rounded.TrendingDown to BravexoSellRose
+        "SWAP" -> Icons.Rounded.CurrencyExchange to BravexoBrandTeal
+        "AUTH", "ACCESS_REQUEST" -> Icons.Rounded.AdminPanelSettings to BravexoWarnAmber
         "CALLOUT" -> Icons.Rounded.Campaign to BravexoWarnAmber
         "TOP_UP" -> Icons.Rounded.AddCircleOutline to BravexoBuyGreen
         "RESET" -> Icons.Rounded.RestartAlt to BravexoSellRose
-        "CHART_OPEN" -> Icons.Rounded.CandlestickChart to BravexoIcePrimary
-        "SYNC" -> Icons.Rounded.Sync to BravexoIceLight
-        "PROFILE" -> Icons.Rounded.Person to BravexoIceLight
-        "SETTINGS", "FILTER_PRESET" -> Icons.Rounded.Settings to BravexoTextSecondary
+        "CHART_OPEN" -> Icons.Rounded.CandlestickChart to BravexoBrandBlue
+        "SYNC" -> Icons.Rounded.Sync to BravexoBrandTeal
+        "PROFILE" -> Icons.Rounded.Person to BravexoAuroraViolet
+        "SETTINGS", "FILTER_PRESET" -> Icons.Rounded.Settings to BravexoIceLight
         else -> Icons.Rounded.History to BravexoIcePrimary
     }
 
@@ -594,7 +837,8 @@ private fun ActionLogCard(
                 if (!log.mint.isNullOrBlank()) Modifier.clickable { onClickMint(log.mint) }
                 else Modifier
             ),
-        cornerRadius = 13.dp,
+        cornerRadius = 14.dp,
+        borderColor = tint.copy(alpha = 0.28f),
         contentPadding = 10.dp
     ) {
         Row(
@@ -603,17 +847,17 @@ private fun ActionLogCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(tint.copy(alpha = 0.16f))
-                    .border(0.8.dp, tint.copy(alpha = 0.45f), CircleShape),
+                    .border(0.9.dp, tint.copy(alpha = 0.5f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = log.actionType,
                     tint = tint,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
             Spacer(modifier = Modifier.width(10.dp))
