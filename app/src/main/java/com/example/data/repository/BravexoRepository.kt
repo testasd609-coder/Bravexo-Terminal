@@ -66,6 +66,12 @@ sealed class SwapExecutionResult {
     data class Error(val message: String) : SwapExecutionResult()
 }
 
+sealed class ProfileUpdateOutcome {
+    data class Success(val profile: ProfileEntity, val handleChanged: Boolean) : ProfileUpdateOutcome()
+    data object InvalidHandle : ProfileUpdateOutcome()
+    data class HandleCooldownActive(val remainingMillis: Long) : ProfileUpdateOutcome()
+}
+
 private data class PendingTradeDelta(
     val mint: String,
     var marketCapSol: Double,
@@ -92,7 +98,7 @@ class BravexoRepository(
     private val database: BravexoDatabase
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val apiClient = PumpMarketApiClient()
+    private val apiClient by lazy { PumpMarketApiClient() }
     private val wsClient = PumpPortalWebSocketClient(scope)
     private val tradeMutex = Mutex()
     private val syncMutex = Mutex()
@@ -210,6 +216,8 @@ class BravexoRepository(
 
     fun startServices() {
         scope.launch {
+            // Let MainActivity finish initial SurfaceSyncGroup and RenderThread warm-up before SQLite/OkHttp
+            delay(1000L)
             ensureDefaultsExist()
             tokenDao.deleteNamelessTokens()
             apiClient.fetchSolPriceUsd()?.let { _solPriceUsd.value = it }
@@ -1773,26 +1781,111 @@ class BravexoRepository(
         filterPresetDao.deletePreset(id)
     }
 
-    suspend fun updateProfile(displayName: String, handle: String, bio: String, avatarUri: String) =
-        withContext(Dispatchers.IO) {
-            ensureDefaultsExist()
-            val current = profileDao.getProfile() ?: ProfileEntity()
-            val normalizedHandle = if (handle.startsWith("@")) handle else "@$handle"
-            profileDao.upsertProfile(
-                current.copy(
-                    displayName = displayName.trim().ifBlank { current.displayName },
-                    handle = normalizedHandle.trim().ifBlank { current.handle },
-                    bio = bio.trim(),
-                    avatarUri = avatarUri,
-                    updatedAtMillis = System.currentTimeMillis()
-                )
-            )
-            logAction(
-                type = "PROFILE",
-                title = "Zaktualizowano profil tradera",
-                details = "${displayName.trim()} ($normalizedHandle)"
-            )
+    suspend fun syncProfileWithAccount(
+        accountUsername: String,
+        cloudDisplayName: String? = null,
+        cloudHandle: String? = null,
+        cloudBio: String? = null,
+        cloudXp: Long? = null,
+        cloudLastHandleChangeMillis: Long? = null
+    ): ProfileEntity = withContext(Dispatchers.IO) {
+        ensureDefaultsExist()
+        val cleanUser = accountUsername.trim().ifBlank { "Bravexo Trader" }
+        val defaultHandleForUser = "@${cleanUser.lowercase().replace(Regex("[^a-z0-9._-]"), "").ifBlank { "trader" }}"
+        val current = profileDao.getProfile() ?: ProfileEntity()
+        val now = System.currentTimeMillis()
+
+        val isGenericLocal = current.displayName.equals("Bravexo Trader", ignoreCase = true) ||
+            current.handle.equals("@bravexo_trader", ignoreCase = true) ||
+            current.handle.equals("@bravexo", ignoreCase = true)
+        val switchedAccount = current.boundUsername.isNotBlank() &&
+            !current.boundUsername.equals(cleanUser, ignoreCase = true)
+
+        val validCloudName = cloudDisplayName?.trim()?.takeIf {
+            it.isNotBlank() && !it.equals("Bravexo Trader", ignoreCase = true)
         }
+        val validCloudHandle = cloudHandle?.trim()?.takeIf {
+            it.isNotBlank() &&
+                !it.equals("@bravexo_trader", ignoreCase = true) &&
+                !it.equals("@bravexo", ignoreCase = true)
+        }
+
+        val resolvedName = when {
+            validCloudName != null -> validCloudName
+            isGenericLocal || switchedAccount || current.boundUsername.isBlank() -> cleanUser
+            else -> current.displayName.ifBlank { cleanUser }
+        }
+        val resolvedHandle = when {
+            validCloudHandle != null -> if (validCloudHandle.startsWith("@")) validCloudHandle else "@$validCloudHandle"
+            isGenericLocal || switchedAccount || current.boundUsername.isBlank() -> defaultHandleForUser
+            else -> current.handle.ifBlank { defaultHandleForUser }
+        }
+        val resolvedBio = when {
+            !cloudBio.isNullOrBlank() -> cloudBio.trim()
+            switchedAccount -> ""
+            else -> current.bio
+        }
+        val resolvedXp = maxOf(current.xp, cloudXp ?: 0L)
+        val resolvedLastHandleChange = when {
+            switchedAccount -> (cloudLastHandleChangeMillis ?: 0L)
+            else -> maxOf(current.lastHandleChangeMillis, cloudLastHandleChangeMillis ?: 0L)
+        }
+
+        val synced = current.copy(
+            displayName = resolvedName,
+            handle = resolvedHandle,
+            bio = resolvedBio,
+            xp = resolvedXp,
+            boundUsername = cleanUser,
+            lastHandleChangeMillis = resolvedLastHandleChange,
+            updatedAtMillis = now
+        )
+        profileDao.upsertProfile(synced)
+        synced
+    }
+
+    suspend fun updateProfile(
+        displayName: String,
+        handle: String,
+        bio: String,
+        avatarUri: String
+    ): ProfileUpdateOutcome = withContext(Dispatchers.IO) {
+        ensureDefaultsExist()
+        val current = profileDao.getProfile() ?: ProfileEntity()
+        val now = System.currentTimeMillis()
+
+        val cleanName = displayName.trim().take(60).ifBlank { current.displayName }
+        val rawHandleCore = handle.trim().removePrefix("@").trim()
+        val handleRegex = Regex("^[a-zA-Z0-9._-]{3,32}$")
+        val normalizedHandle = if (rawHandleCore.isBlank()) current.handle else "@$rawHandleCore"
+        val handleChanged = !normalizedHandle.equals(current.handle, ignoreCase = false)
+
+        if (handleChanged) {
+            if (!handleRegex.matches(rawHandleCore)) {
+                return@withContext ProfileUpdateOutcome.InvalidHandle
+            }
+            val remainingMs = current.remainingHandleCooldownMs(now)
+            if (remainingMs > 0L) {
+                return@withContext ProfileUpdateOutcome.HandleCooldownActive(remainingMs)
+            }
+        }
+
+        val updated = current.copy(
+            displayName = cleanName,
+            handle = normalizedHandle,
+            bio = bio.trim().take(240),
+            avatarUri = avatarUri,
+            lastHandleChangeMillis = if (handleChanged) now else current.lastHandleChangeMillis,
+            updatedAtMillis = now
+        )
+        profileDao.upsertProfile(updated)
+        logAction(
+            type = "PROFILE",
+            title = "Profile updated",
+            details = "${updated.displayName} (${updated.handle})"
+        )
+        ProfileUpdateOutcome.Success(updated, handleChanged = handleChanged)
+    }
 
     suspend fun logChartOpened(token: TokenEntity) = withContext(Dispatchers.IO) {
         logAction(

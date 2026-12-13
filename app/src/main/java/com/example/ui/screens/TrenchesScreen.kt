@@ -78,6 +78,7 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.LaunchpadBadge
 import com.example.ui.components.ProFilterStudioSheet
 import com.example.ui.components.SocialAndAuditStrip
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.BravexoBgDeep
 import com.example.ui.theme.BravexoBrandBlue
 import com.example.ui.theme.BravexoBrandTeal
@@ -121,6 +122,7 @@ fun TrenchesScreen(
     onQuickBuy: (TokenEntity) -> Unit,
     onTriggerSync: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val listState = rememberLazyListState()
     var showFilterStudio by remember { mutableStateOf(false) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
@@ -171,9 +173,9 @@ fun TrenchesScreen(
                         TrenchesCategory.MIGRATED -> BravexoBuyGreen
                     }
                     val label = when (cat) {
-                        TrenchesCategory.NEW_PAIRS -> "New Pairs"
-                        TrenchesCategory.ALMOST_BONDED -> "Final 65%+"
-                        TrenchesCategory.MIGRATED -> "Migrated"
+                        TrenchesCategory.NEW_PAIRS -> strings.trenchesNewPairs
+                        TrenchesCategory.ALMOST_BONDED -> strings.trenchesFinalStretch
+                        TrenchesCategory.MIGRATED -> strings.trenchesMigrated
                     }
                     Row(
                         modifier = Modifier
@@ -294,7 +296,7 @@ fun TrenchesScreen(
                             .testTag("trenches_search_input"),
                         placeholder = {
                             Text(
-                                text = "Szukaj ticker, nazwe, mint...",
+                                text = strings.trenchesSearchPlaceholder,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = BravexoTextMuted,
                                 maxLines = 1,
@@ -491,13 +493,13 @@ fun TrenchesScreen(
                             )
                         } else {
                             Text(
-                                text = "Brak par spelniajacych filtry",
+                                text = strings.trenchesNoTokensTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = BravexoTextPrimary
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Poluzuj kryteria w Pro Filter Studio lub odswiez indeks multi-launchpad.",
+                                text = strings.trenchesNoTokensBody,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = BravexoTextSecondary
                             )
@@ -509,7 +511,7 @@ fun TrenchesScreen(
                                         border = BorderStroke(1.dp, BravexoSellRose.copy(alpha = 0.6f)),
                                         shape = RoundedCornerShape(11.dp)
                                     ) {
-                                        Text("Resetuj filtry", color = BravexoSellRose, fontSize = 12.sp)
+                                        Text(strings.trenchesResetFilters, color = BravexoSellRose, fontSize = 12.sp)
                                     }
                                 }
                                 OutlinedButton(
@@ -517,7 +519,7 @@ fun TrenchesScreen(
                                     border = BorderStroke(1.dp, BravexoBrandTeal),
                                     shape = RoundedCornerShape(11.dp)
                                 ) {
-                                    Text("Odswiez live", color = BravexoBrandTeal, fontSize = 12.sp)
+                                    Text(strings.trenchesSyncNow, color = BravexoBrandTeal, fontSize = 12.sp)
                                 }
                             }
                         }

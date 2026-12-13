@@ -104,82 +104,86 @@ fun BravexoAtmosphericBackground(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val w = size.width
-                val h = size.height
-                val baseBrush = Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to BravexoBgDeep,
-                        0.38f to BravexoBgSurface,
-                        0.75f to Color(0xFF040918),
-                        1.0f to BravexoBgDeep
+    Box(modifier = modifier.fillMaxSize()) {
+        // Isolated static atmospheric backdrop layer: single cached grid Path + cached Brushes
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val baseBrush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to BravexoBgDeep,
+                            0.38f to BravexoBgSurface,
+                            0.75f to Color(0xFF040918),
+                            1.0f to BravexoBgDeep
+                        )
                     )
-                )
-                val topLeftAura = Brush.radialGradient(
-                    colors = listOf(
-                        BravexoCobalt.copy(alpha = 0.28f),
-                        BravexoBrandBlue.copy(alpha = 0.12f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.22f, h * 0.06f),
-                    radius = w * 0.90f
-                )
-                val topRightTealAura = Brush.radialGradient(
-                    colors = listOf(
-                        BravexoBrandTeal.copy(alpha = 0.16f),
-                        BravexoAuroraViolet.copy(alpha = 0.08f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.85f, h * 0.16f),
-                    radius = w * 0.75f
-                )
-                val bottomVioletAura = Brush.radialGradient(
-                    colors = listOf(
-                        BravexoAuroraViolet.copy(alpha = 0.12f),
-                        BravexoCobalt.copy(alpha = 0.08f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.50f, h * 0.94f),
-                    radius = w * 0.82f
-                )
-
-                onDrawBehind {
-                    drawRect(brush = baseBrush)
-                    drawRect(brush = topLeftAura)
-                    drawRect(brush = topRightTealAura)
-                    drawRect(brush = bottomVioletAura)
-
-                    // Subtle cyber telemetry grid in the upper atmosphere
-                    val gridColor = BravexoBrandBlue.copy(alpha = 0.045f)
-                    val step = 72f
-                    var x = 0f
-                    while (x <= w) {
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(x, 0f),
-                            end = Offset(x, h * 0.42f),
-                            strokeWidth = 1f
-                        )
-                        x += step
+                    val topLeftAura = Brush.radialGradient(
+                        colors = listOf(
+                            BravexoCobalt.copy(alpha = 0.28f),
+                            BravexoBrandBlue.copy(alpha = 0.12f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.22f, h * 0.06f),
+                        radius = (w * 0.90f).coerceAtLeast(1f)
+                    )
+                    val topRightTealAura = Brush.radialGradient(
+                        colors = listOf(
+                            BravexoBrandTeal.copy(alpha = 0.16f),
+                            BravexoAuroraViolet.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.85f, h * 0.16f),
+                        radius = (w * 0.75f).coerceAtLeast(1f)
+                    )
+                    val bottomVioletAura = Brush.radialGradient(
+                        colors = listOf(
+                            BravexoAuroraViolet.copy(alpha = 0.12f),
+                            BravexoCobalt.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.50f, h * 0.94f),
+                        radius = (w * 0.82f).coerceAtLeast(1f)
+                    )
+                    val gridPath = Path().apply {
+                        val step = 84f
+                        val maxY = h * 0.42f
+                        var x = 0f
+                        while (x <= w) {
+                            moveTo(x, 0f)
+                            lineTo(x, maxY)
+                            x += step
+                        }
+                        var y = 0f
+                        while (y <= maxY) {
+                            moveTo(0f, y)
+                            lineTo(w, y)
+                            y += step
+                        }
                     }
-                    var y = 0f
-                    while (y <= h * 0.42f) {
-                        val fade = (1f - (y / (h * 0.42f))).coerceIn(0f, 1f)
-                        drawLine(
-                            color = BravexoBrandTeal.copy(alpha = 0.045f * fade),
-                            start = Offset(0f, y),
-                            end = Offset(w, y),
-                            strokeWidth = 1f
-                        )
-                        y += step
+                    val gridBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            BravexoBrandTeal.copy(alpha = 0.055f),
+                            BravexoBrandBlue.copy(alpha = 0.025f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = (h * 0.42f).coerceAtLeast(1f)
+                    )
+                    val gridStroke = Stroke(width = 1f)
+
+                    onDrawBehind {
+                        drawRect(brush = baseBrush)
+                        drawRect(brush = topLeftAura)
+                        drawRect(brush = topRightTealAura)
+                        drawRect(brush = bottomVioletAura)
+                        drawPath(path = gridPath, brush = gridBrush, style = gridStroke)
                     }
                 }
-            }
-    ) {
-        // Isolated top aurora wave so its animation NEVER recomposes screen children
+        )
+        // Isolated top aurora wave so its animation NEVER invalidates the static background or children
         AuroraTopWaveRibbon(
             modifier = Modifier
                 .fillMaxWidth()
@@ -193,7 +197,7 @@ fun BravexoAtmosphericBackground(
 @Composable
 private fun AuroraTopWaveRibbon(modifier: Modifier = Modifier) {
     val infinite = rememberInfiniteTransition(label = "bravexo_aurora_wave")
-    val phase by infinite.animateFloat(
+    val phaseState = infinite.animateFloat(
         initialValue = 0f,
         targetValue = (2f * PI).toFloat(),
         animationSpec = infiniteRepeatable(
@@ -202,55 +206,26 @@ private fun AuroraTopWaveRibbon(modifier: Modifier = Modifier) {
         ),
         label = "aurora_phase"
     )
+    val wavePath = remember { Path() }
+    val crestPath = remember { Path() }
 
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val baseY = h * 0.62f
-        val amp = 18f
-        val steps = 32
-
-        val wavePath = Path().apply {
-            moveTo(0f, 0f)
-            lineTo(0f, baseY)
-            for (i in 0..steps) {
-                val frac = i / steps.toFloat()
-                val x = w * frac
-                val y = baseY +
-                    sin(frac * 2.2f * PI.toFloat() + phase) * amp +
-                    cos(frac * 3.8f * PI.toFloat() - phase * 0.65f) * (amp * 0.35f)
-                lineTo(x, y)
-            }
-            lineTo(w, 0f)
-            close()
-        }
-
-        drawPath(
-            path = wavePath,
-            brush = Brush.verticalGradient(
+    Box(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val baseY = h * 0.62f
+            val amp = 18f
+            val steps = 20
+            val fillBrush = Brush.verticalGradient(
                 colors = listOf(
                     BravexoBrandBlue.copy(alpha = 0.14f),
                     BravexoBrandTeal.copy(alpha = 0.08f),
                     Color.Transparent
                 ),
                 startY = 0f,
-                endY = h
+                endY = h.coerceAtLeast(1f)
             )
-        )
-
-        val crest = Path().apply {
-            for (i in 0..steps) {
-                val frac = i / steps.toFloat()
-                val x = w * frac
-                val y = baseY +
-                    sin(frac * 2.2f * PI.toFloat() + phase) * amp +
-                    cos(frac * 3.8f * PI.toFloat() - phase * 0.65f) * (amp * 0.35f)
-                if (i == 0) moveTo(x, y) else lineTo(x, y)
-            }
-        }
-        drawPath(
-            path = crest,
-            brush = Brush.horizontalGradient(
+            val crestBrush = Brush.horizontalGradient(
                 colors = listOf(
                     Color.Transparent,
                     BravexoBrandBlue.copy(alpha = 0.38f),
@@ -258,10 +233,32 @@ private fun AuroraTopWaveRibbon(modifier: Modifier = Modifier) {
                     BravexoAuroraViolet.copy(alpha = 0.30f),
                     Color.Transparent
                 )
-            ),
-            style = Stroke(width = 2.4f, cap = StrokeCap.Round)
-        )
-    }
+            )
+            val crestStroke = Stroke(width = 2.4f, cap = StrokeCap.Round)
+
+            onDrawBehind {
+                val phase = phaseState.value
+                wavePath.reset()
+                crestPath.reset()
+                wavePath.moveTo(0f, 0f)
+                wavePath.lineTo(0f, baseY)
+                for (i in 0..steps) {
+                    val frac = i / steps.toFloat()
+                    val x = w * frac
+                    val y = baseY +
+                        sin(frac * 2.2f * PI.toFloat() + phase) * amp +
+                        cos(frac * 3.8f * PI.toFloat() - phase * 0.65f) * (amp * 0.35f)
+                    wavePath.lineTo(x, y)
+                    if (i == 0) crestPath.moveTo(x, y) else crestPath.lineTo(x, y)
+                }
+                wavePath.lineTo(w, 0f)
+                wavePath.close()
+
+                drawPath(path = wavePath, brush = fillBrush)
+                drawPath(path = crestPath, brush = crestBrush, style = crestStroke)
+            }
+        }
+    )
 }
 
 /**
@@ -374,7 +371,7 @@ fun BravexoMorphingLogo(
     val rotationDuration = (9600 / safeSpeed).toInt().coerceAtLeast(1800)
     val pulseDuration = (2600 / safeSpeed).toInt().coerceAtLeast(800)
 
-    val angle by infinite.animateFloat(
+    val angleState = infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -383,7 +380,7 @@ fun BravexoMorphingLogo(
         ),
         label = "logo_rotation"
     )
-    val sparkPulse by infinite.animateFloat(
+    val sparkPulseState = infinite.animateFloat(
         initialValue = 0.85f,
         targetValue = 1.22f,
         animationSpec = infiniteRepeatable(
@@ -393,53 +390,41 @@ fun BravexoMorphingLogo(
         label = "spark_pulse"
     )
 
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val cx = w / 2f
-        val cy = h / 2f
-        val minDim = minOf(w, h)
-        val scale = minDim / 32f
+    Box(
+        modifier = modifier
+            .size(size)
+            .drawWithCache {
+                val w = this.size.width
+                val h = this.size.height
+                val cx = w / 2f
+                val cy = h / 2f
+                val minDim = minOf(w, h).coerceAtLeast(1f)
+                val s = (minDim / 32f) * 0.84f
 
-        fun pt(vx: Float, vy: Float): Offset = Offset(
-            x = cx + (vx - 16f) * scale * 0.84f,
-            y = cy + (vy - 16f) * scale * 0.84f
-        )
+                fun pt(vx: Float, vy: Float): Offset = Offset(
+                    x = cx + (vx - 16f) * s,
+                    y = cy + (vy - 16f) * s
+                )
 
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    accentColor.copy(alpha = (0.34f * glowIntensity).coerceIn(0f, 0.72f)),
-                    BravexoCobalt.copy(alpha = (0.18f * glowIntensity).coerceIn(0f, 0.45f)),
-                    Color.Transparent
-                ),
-                center = Offset(cx, cy),
-                radius = minDim * 0.54f
-            ),
-            radius = minDim * 0.54f,
-            center = Offset(cx, cy)
-        )
+                val p66 = pt(6f, 6f)
+                val p114 = pt(11.4f, 11.4f)
+                val p206 = pt(20.6f, 20.6f)
+                val p2626 = pt(26f, 26f)
+                val p626 = pt(6f, 26f)
+                val apex = pt(26f, 6f)
+                val orbHighlight = pt(25.35f, 5.35f)
+                val outerRadius = (minDim * 0.54f).coerceAtLeast(1f)
 
-        rotate(degrees = angle, pivot = Offset(cx, cy)) {
-            val s = scale * 0.84f
-
-            drawLine(
-                color = BravexoTextPrimary,
-                start = pt(6f, 6f),
-                end = pt(11.4f, 11.4f),
-                strokeWidth = 3.9f * s,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = BravexoTextPrimary,
-                start = pt(20.6f, 20.6f),
-                end = pt(26f, 26f),
-                strokeWidth = 3.9f * s,
-                cap = StrokeCap.Round
-            )
-
-            drawLine(
-                brush = Brush.linearGradient(
+                val outerGlowBrush = Brush.radialGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = (0.34f * glowIntensity).coerceIn(0f, 0.72f)),
+                        BravexoCobalt.copy(alpha = (0.18f * glowIntensity).coerceIn(0f, 0.45f)),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = outerRadius
+                )
+                val slashBrush = Brush.linearGradient(
                     colorStops = arrayOf(
                         0.00f to BravexoBrandBlue,
                         0.48f to BravexoBrandTeal,
@@ -448,46 +433,74 @@ fun BravexoMorphingLogo(
                     ),
                     start = pt(5f, 27f),
                     end = pt(27f, 5f)
-                ),
-                start = pt(6f, 26f),
-                end = pt(26f, 6f),
-                strokeWidth = 4.1f * s,
-                cap = StrokeCap.Round
-            )
-
-            val apex = pt(26f, 6f)
-            val haloRadius = 3.8f * s * sparkPulse
-            drawCircle(
-                color = BravexoBrandTeal.copy(alpha = (0.28f * glowIntensity).coerceIn(0.1f, 0.65f)),
-                radius = haloRadius,
-                center = apex
-            )
-            drawCircle(
-                color = BravexoMist.copy(alpha = 0.55f),
-                radius = haloRadius,
-                center = apex,
-                style = Stroke(width = 0.55f * s)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
+                )
+                val orbBrush = Brush.radialGradient(
                     colorStops = arrayOf(
                         0.00f to Color.White.copy(alpha = 0.98f),
                         0.46f to BravexoBrandTeal.copy(alpha = 0.96f),
                         1.00f to BravexoBrandBlue.copy(alpha = 0.92f)
                     ),
                     center = pt(25.4f, 5.3f),
-                    radius = 2.6f * s
-                ),
-                radius = 2.0f * s,
-                center = apex
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.95f),
-                radius = 0.65f * s,
-                center = pt(25.35f, 5.35f)
-            )
-        }
-    }
+                    radius = (2.6f * s).coerceAtLeast(1f)
+                )
+                val haloColor = BravexoBrandTeal.copy(alpha = (0.28f * glowIntensity).coerceIn(0.1f, 0.65f))
+                val haloRingColor = BravexoMist.copy(alpha = 0.55f)
+                val haloStroke = Stroke(width = 0.55f * s)
+
+                onDrawBehind {
+                    drawCircle(
+                        brush = outerGlowBrush,
+                        radius = outerRadius,
+                        center = Offset(cx, cy)
+                    )
+                    rotate(degrees = angleState.value, pivot = Offset(cx, cy)) {
+                        drawLine(
+                            color = BravexoTextPrimary,
+                            start = p66,
+                            end = p114,
+                            strokeWidth = 3.9f * s,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = BravexoTextPrimary,
+                            start = p206,
+                            end = p2626,
+                            strokeWidth = 3.9f * s,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            brush = slashBrush,
+                            start = p626,
+                            end = apex,
+                            strokeWidth = 4.1f * s,
+                            cap = StrokeCap.Round
+                        )
+                        val haloRadius = 3.8f * s * sparkPulseState.value
+                        drawCircle(
+                            color = haloColor,
+                            radius = haloRadius,
+                            center = apex
+                        )
+                        drawCircle(
+                            color = haloRingColor,
+                            radius = haloRadius,
+                            center = apex,
+                            style = haloStroke
+                        )
+                        drawCircle(
+                            brush = orbBrush,
+                            radius = 2.0f * s,
+                            center = apex
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.95f),
+                            radius = 0.65f * s,
+                            center = orbHighlight
+                        )
+                    }
+                }
+            }
+    )
 }
 
 /**

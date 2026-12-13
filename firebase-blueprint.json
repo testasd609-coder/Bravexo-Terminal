@@ -1,0 +1,325 @@
+{
+  "entities": {
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Trusted global administrator registry entry keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the administrator."
+        },
+        "username": {
+          "type": "string",
+          "description": "Terminal username of the administrator."
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["uid", "email", "username", "grantedAt"]
+    },
+    "TerminalAccount": {
+      "title": "TerminalAccount",
+      "description": "Global Bravexo Terminal account record with salted PBKDF2 password hash and role.",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "Display account username (3-32 characters)."
+        },
+        "usernameLower": {
+          "type": "string",
+          "description": "Lowercase normalized username for lookup."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Assigned user email address."
+        },
+        "emailLower": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase normalized email for lookup and access verification."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["ADMIN", "USER"],
+          "description": "Terminal role controlling access to Database tab and Admin panel."
+        },
+        "passwordHash": {
+          "type": "string",
+          "description": "PBKDF2WithHmacSHA256 Base64 password digest."
+        },
+        "passwordSalt": {
+          "type": "string",
+          "description": "Base64 16-byte random salt."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID bound to this terminal account (empty string until bound)."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin who provisioned this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "username",
+        "usernameLower",
+        "email",
+        "emailLower",
+        "role",
+        "passwordHash",
+        "passwordSalt",
+        "ownerUid",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Global access request submitted by a user and reviewed by Bravexo administrators.",
+      "type": "object",
+      "properties": {
+        "requesterUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the requesting user."
+        },
+        "requestedUsername": {
+          "type": "string",
+          "description": "Requested Bravexo Terminal username."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Requester contact email address."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note from the requester."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"],
+          "description": "Review status of the request."
+        },
+        "deliveryStatus": {
+          "type": "string",
+          "description": "Cloud & email notification delivery status summary."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "requesterUid",
+        "requestedUsername",
+        "email",
+        "note",
+        "status",
+        "deliveryStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfileSync": {
+      "title": "UserProfileSync",
+      "description": "Per-user cloud profile and paper-trading preference state.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Trader display name."
+        },
+        "handle": {
+          "type": "string",
+          "description": "Trader handle."
+        },
+        "bio": {
+          "type": "string",
+          "description": "Trader bio."
+        },
+        "displayCurrency": {
+          "type": "string",
+          "enum": ["SOL", "USD"],
+          "description": "Preferred display currency."
+        },
+        "solBalance": {
+          "type": "number",
+          "description": "Virtual SOL balance snapshot."
+        },
+        "usdcBalance": {
+          "type": "number",
+          "description": "Virtual USDC balance snapshot."
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Trader experience points."
+        },
+        "lastHandleChangeMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds of the last @handle change (7-day cooldown)."
+        },
+        "legalConsent": {
+          "type": "object",
+          "description": "Record of user acceptance of Bravexo Terminal Terms of Service and Privacy Policy.",
+          "properties": {
+            "accepted": {
+              "type": "boolean",
+              "description": "Whether the user explicitly accepted the legal documents."
+            },
+            "version": {
+              "type": "string",
+              "description": "Accepted legal document version (e.g. '1.0')."
+            },
+            "acceptedAt": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Server timestamp of legal consent acceptance (FieldValue.serverTimestamp())."
+            }
+          },
+          "required": ["accepted", "version", "acceptedAt"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "handle",
+        "bio",
+        "displayCurrency",
+        "solBalance",
+        "usdcBalance",
+        "xp",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Publicly readable (for signed-in users) global earnings ranking record synced from real app users' paper-trading metrics. Contains zero PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "username": {
+          "type": "string",
+          "description": "Terminal username of the ranked trader."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public trader display name."
+        },
+        "handle": {
+          "type": "string",
+          "description": "Public trader handle."
+        },
+        "realizedPnlSol": {
+          "type": "number",
+          "description": "Realized profit/loss in SOL from closed paper trades."
+        },
+        "totalPnlSol": {
+          "type": "number",
+          "description": "Total profit/loss (realized + unrealized) in SOL."
+        },
+        "totalPnlUsd": {
+          "type": "number",
+          "description": "Total profit/loss converted to USD at live SOL price."
+        },
+        "winRatePercent": {
+          "type": "number",
+          "description": "Percentage of winning closed sells (0-100)."
+        },
+        "closedTrades": {
+          "type": "integer",
+          "description": "Total number of closed SELL fills."
+        },
+        "totalPortfolioSol": {
+          "type": "number",
+          "description": "Current total portfolio equity in SOL."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last leaderboard sync (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "username",
+        "displayName",
+        "handle",
+        "realizedPnlSol",
+        "totalPnlSol",
+        "totalPnlUsd",
+        "winRatePercent",
+        "closedTrades",
+        "totalPortfolioSol",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Global administrator registry keyed by Firebase Auth UID."
+    },
+    "/terminal_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/TerminalAccount" },
+      "description": "Global Bravexo Terminal accounts with hashed credentials and role."
+    },
+    "/access_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/AccessRequest" },
+      "description": "Global account access requests submitted by users for admin review."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileSync" },
+      "description": "Per-user cloud profile and paper-wallet preferences."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Global earnings leaderboard synced from real user accounts (no PII)."
+    }
+  }
+}

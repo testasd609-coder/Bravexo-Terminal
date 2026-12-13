@@ -40,12 +40,14 @@ data class ResolvedTokenMetadata(
  * - IPFS/Arweave/Pinata metadata JSON resolver for live WebSocket launches
  */
 class PumpMarketApiClient {
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
 
     // Cache resolved GeckoTerminal pool addresses per mint to avoid hitting rate limits
     private val poolAddressCache = ConcurrentHashMap<String, String>()

@@ -83,6 +83,7 @@ import com.example.domain.model.TradingSimulatorMode
 import com.example.domain.model.WsConnectionState
 import com.example.ui.components.BravexoMorphingLogo
 import com.example.ui.components.GlassCard
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.BravexoAuroraViolet
 import com.example.ui.theme.BravexoBgDeep
 import com.example.ui.theme.BravexoBrandBlue
@@ -116,6 +117,7 @@ fun TradingModeSelectorScreen(
     onEnterMemecoinSimulator: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var selectedMode by remember { mutableStateOf<TradingSimulatorMode?>(null) }
     var showNormalUnavailableDialog by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
@@ -190,7 +192,7 @@ fun TradingModeSelectorScreen(
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = if (activeAccount.isAdmin) "ADMIN" else "TRADER",
+                                    text = if (activeAccount.isAdmin) strings.modeRoleAdmin else strings.modeRoleTrader,
                                     style = MonoMetricSmall,
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
@@ -199,7 +201,7 @@ fun TradingModeSelectorScreen(
                             }
                         }
                         Text(
-                            text = activeAccount.email,
+                            text = strings.modeHeaderSub,
                             style = MonoMetricSmall,
                             fontSize = 10.sp,
                             color = BravexoTextMuted,
@@ -220,7 +222,7 @@ fun TradingModeSelectorScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Logout,
-                        contentDescription = "Wyloguj sie",
+                        contentDescription = strings.modeLogoutBtn,
                         tint = BravexoSellRose,
                         modifier = Modifier.size(20.dp)
                     )
@@ -233,7 +235,7 @@ fun TradingModeSelectorScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "BRAVEXO LAUNCHPAD",
+                    text = strings.modeHeroBadge,
                     style = MonoMetricSmall,
                     fontSize = 10.5.sp,
                     letterSpacing = 2.4.sp,
@@ -241,7 +243,7 @@ fun TradingModeSelectorScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Wybierz symulator tradingu",
+                    text = strings.modeHeroTitle,
                     fontFamily = SpaceGroteskFamily,
                     fontSize = 26.sp,
                     lineHeight = 31.sp,
@@ -249,7 +251,7 @@ fun TradingModeSelectorScreen(
                     color = BravexoTextPrimary
                 )
                 Text(
-                    text = "Zaznacz jeden z modulow ponizej, a nastepnie potwierdz wejscie przyciskiem pod spodem.",
+                    text = strings.modeHeroDesc,
                     style = MaterialTheme.typography.bodyMedium,
                     color = BravexoTextSecondary
                 )
@@ -266,17 +268,17 @@ fun TradingModeSelectorScreen(
                 secondaryAccent = BravexoBrandBlue,
                 icon = Icons.Rounded.RocketLaunch,
                 badgeLabel = if (wsState == WsConnectionState.CONNECTED) {
-                    "LIVE  •  SOL $${String.format(Locale.US, "%.2f", solPriceUsd)}"
+                    "${strings.statusLive}  •  SOL $${String.format(Locale.US, "%.2f", solPriceUsd)}"
                 } else {
-                    "PUMPFUN LIVE"
+                    strings.modeMemecoinReady
                 },
                 badgeColor = BravexoBuyGreen,
                 showLiveDot = true,
-                description = "Natywny symulator paper-tradingu memecoinow Solana na 100% prawdziwych danych live z Pump.fun i multi-launchpad.",
+                description = strings.modeMemecoinDesc,
                 featureTags = listOf(
-                    Icons.Rounded.Radar to "Live Trenches",
-                    Icons.Rounded.CandlestickChart to "OHLCV Chart",
-                    Icons.Rounded.CurrencyExchange to "SOL / USDC Swap"
+                    Icons.Rounded.Radar to strings.navTrenches,
+                    Icons.Rounded.CandlestickChart to strings.navAnalyzer,
+                    Icons.Rounded.CurrencyExchange to "SOL / USDC"
                 ),
                 testTag = "mode_option_memecoin",
                 onSelect = { selectedMode = TradingSimulatorMode.MEMECOIN_PUMPFUN }
@@ -289,13 +291,13 @@ fun TradingModeSelectorScreen(
                 accentColor = BravexoWarnAmber,
                 secondaryAccent = BravexoAuroraViolet,
                 icon = Icons.Rounded.AutoGraph,
-                badgeLabel = "UNDER CONSTRUCTION",
+                badgeLabel = strings.modeUnderConstructionBadge,
                 badgeColor = BravexoWarnAmber,
                 showLiveDot = false,
-                description = "Klasyczny symulator rynkow spot, futures i indeksow (BTC, ETH, major pairs) z arkuszem zlecen i dzwignia.",
+                description = strings.modeNormalDesc,
                 featureTags = listOf(
-                    Icons.Rounded.CandlestickChart to "Spot & Futures",
-                    Icons.Rounded.Schedule to "Wkrotce dostepne"
+                    Icons.Rounded.CandlestickChart to strings.modeNormalSub,
+                    Icons.Rounded.Schedule to strings.modeUnderConstructionBadge
                 ),
                 testTag = "mode_option_normal",
                 onSelect = { selectedMode = TradingSimulatorMode.NORMAL_TRADING }
@@ -330,6 +332,7 @@ fun TradingModeSelectorScreen(
 
 @Composable
 private fun TwoStepModeProgressBar(selectedMode: TradingSimulatorMode?) {
+    val strings = LocalAppStrings.current
     val step1Done = selectedMode != null
     val step1Color by animateColorAsState(
         targetValue = if (step1Done) BravexoBuyGreen else BravexoBrandTeal,
@@ -371,7 +374,7 @@ private fun TwoStepModeProgressBar(selectedMode: TradingSimulatorMode?) {
                     if (step1Done) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Krok 1 ukonczony",
+                            contentDescription = strings.modeStep1Label,
                             tint = step1Color,
                             modifier = Modifier.size(14.dp)
                         )
@@ -386,9 +389,9 @@ private fun TwoStepModeProgressBar(selectedMode: TradingSimulatorMode?) {
                     }
                 }
                 Text(
-                    text = "Krok 1: Zaznacz tryb",
+                    text = strings.modeStep1Label,
                     style = MonoMetricSmall,
-                    fontSize = 10.5.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (step1Done) BravexoTextPrimary else step1Color,
                     maxLines = 1,
@@ -426,9 +429,9 @@ private fun TwoStepModeProgressBar(selectedMode: TradingSimulatorMode?) {
                     )
                 }
                 Text(
-                    text = "Krok 2: Potwierdz",
+                    text = strings.modeStep2Label,
                     style = MonoMetricSmall,
-                    fontSize = 10.5.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = if (step1Done) FontWeight.ExtraBold else FontWeight.Medium,
                     color = if (step1Done) step2Color else BravexoTextMuted,
                     maxLines = 1,
@@ -646,6 +649,7 @@ private fun ConfirmationLaunchPanel(
     selectedMode: TradingSimulatorMode?,
     onConfirm: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val isReady = selectedMode != null
     val activeAccent = when (selectedMode) {
         TradingSimulatorMode.MEMECOIN_PUMPFUN -> BravexoBrandTeal
@@ -659,9 +663,9 @@ private fun ConfirmationLaunchPanel(
     }
 
     val buttonText = when (selectedMode) {
-        TradingSimulatorMode.MEMECOIN_PUMPFUN -> "Wejdz do Memecoin Trading"
-        TradingSimulatorMode.NORMAL_TRADING -> "Wejdz do Normal Trading"
-        null -> "Zaznacz tryb powyzej, aby wejsc"
+        TradingSimulatorMode.MEMECOIN_PUMPFUN -> strings.modeEnterMemecoinBtn
+        TradingSimulatorMode.NORMAL_TRADING -> strings.modeCheckNormalBtn
+        null -> strings.modeSelectFirstBtn
     }
 
     GlassCard(
@@ -689,7 +693,7 @@ private fun ConfirmationLaunchPanel(
                 ) {
                     Icon(
                         imageVector = if (isReady) Icons.Rounded.VerifiedUser else Icons.Rounded.Shield,
-                        contentDescription = "Potwierdzenie wyboru",
+                        contentDescription = strings.modeStep2Label,
                         tint = activeAccent,
                         modifier = Modifier.size(18.dp)
                     )
@@ -697,7 +701,7 @@ private fun ConfirmationLaunchPanel(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isReady) "POTWIERDZENIE WEJSCIA (KROK 2/2)" else "OCZEKIWANIE NA WYBOR (KROK 1/2)",
+                        text = if (isReady) strings.modeStep2Label else strings.modeStep1Label,
                         style = MonoMetricSmall,
                         fontSize = 9.5.sp,
                         letterSpacing = 1.sp,
@@ -706,9 +710,9 @@ private fun ConfirmationLaunchPanel(
                     )
                     Text(
                         text = when (selectedMode) {
-                            TradingSimulatorMode.MEMECOIN_PUMPFUN -> "Wybrano: Memecoin Trading (pumpfun based)"
-                            TradingSimulatorMode.NORMAL_TRADING -> "Wybrano: Normal Trading"
-                            null -> "Kliknij jedna z kart powyzej, aby odblokowac wejscie"
+                            TradingSimulatorMode.MEMECOIN_PUMPFUN -> "${strings.modeSelectedPrefix}: ${strings.modeMemecoinTitle}"
+                            TradingSimulatorMode.NORMAL_TRADING -> "${strings.modeSelectedPrefix}: ${strings.modeNormalTitle}"
+                            null -> strings.modeSelectFirstBtn
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = BravexoTextPrimary,
@@ -784,6 +788,7 @@ private fun NormalTradingUnderConstructionDialog(
     onDismiss: () -> Unit,
     onSelectMemecoinInstead: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -833,7 +838,7 @@ private fun NormalTradingUnderConstructionDialog(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Construction,
-                        contentDescription = "Under construction",
+                        contentDescription = strings.modeNormalDialogBadge,
                         tint = BravexoWarnAmber,
                         modifier = Modifier.size(34.dp)
                     )
@@ -847,7 +852,7 @@ private fun NormalTradingUnderConstructionDialog(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "UNDER CONSTRUCTION",
+                        text = strings.modeNormalDialogBadge,
                         style = MonoMetricSmall,
                         fontSize = 10.sp,
                         letterSpacing = 1.4.sp,
@@ -857,7 +862,7 @@ private fun NormalTradingUnderConstructionDialog(
                 }
 
                 Text(
-                    text = "Normal Trading is not available yet",
+                    text = strings.modeNormalDialogTitle,
                     fontFamily = SpaceGroteskFamily,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -866,7 +871,7 @@ private fun NormalTradingUnderConstructionDialog(
                 )
 
                 Text(
-                    text = "Modul Normal Trading (Spot / Futures / Classic Markets) jest obecnie w budowie. W miedzyczasie mozesz korzystac z pelnego symulatora Memecoin Trading (pumpfun based) z danymi live.",
+                    text = strings.modeNormalDialogBody,
                     style = MaterialTheme.typography.bodySmall,
                     color = BravexoTextSecondary,
                     textAlign = TextAlign.Center,
@@ -895,7 +900,7 @@ private fun NormalTradingUnderConstructionDialog(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Wybierz Memecoin Trading",
+                        text = strings.modeEnterMemecoinBtn,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 14.sp
                     )
@@ -914,7 +919,7 @@ private fun NormalTradingUnderConstructionDialog(
                     )
                 ) {
                     Text(
-                        text = "Zamknij",
+                        text = strings.modeUnderstoodBtn,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )

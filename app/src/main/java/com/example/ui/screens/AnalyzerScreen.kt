@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CandlestickChart
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -85,6 +86,7 @@ import com.example.ui.components.InteractiveCandlestickChart
 import com.example.ui.components.LaunchpadBadge
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.SocialAndAuditStrip
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.BravexoAuroraViolet
 import com.example.ui.theme.BravexoBgDeep
 import com.example.ui.theme.BravexoBrandBlue
@@ -137,6 +139,7 @@ fun AnalyzerScreen(
     onReplayClip: (TradeFillEntity) -> Unit,
     onCopyMintToast: (String) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val scrollState = rememberScrollState()
     val clipboard = LocalClipboardManager.current
 
@@ -181,13 +184,13 @@ fun AnalyzerScreen(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Wybierz token z Trenches lub Database",
+                    text = strings.navAnalyzer,
                     style = MaterialTheme.typography.titleMedium,
                     color = BravexoTextPrimary
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Kliknij dowolny token lub przycisk Chart, aby uruchomic wykres swiecowy live i kokpit Buy/Sell 1:1.",
+                    text = strings.analyzerNoToken,
                     style = MaterialTheme.typography.bodySmall,
                     color = BravexoTextSecondary
                 )
@@ -199,6 +202,9 @@ fun AnalyzerScreen(
     val parsedBuySol = BondingCurveMath.parseNumericInput(buySolInput) ?: 0.0
     val parsedSellTokens = BondingCurveMath.parseNumericInput(sellTokenInput) ?: 0.0
     val lpAccent = launchpadAccentColor(token.launchpad)
+    val hasBoughtToken = remember(position, userFills) {
+        (position != null && position.tokenAmount > 0.0) || userFills.any { it.side == "BUY" }
+    }
 
     val activeQuote = remember(token, isBuyMode, parsedBuySol, parsedSellTokens, wallet.priorityFeeSol, solPriceUsd) {
         if (isBuyMode) {
@@ -300,29 +306,38 @@ fun AnalyzerScreen(
                 }
 
                 Surface(
-                    onClick = { showCalloutDialog = true },
+                    onClick = {
+                        if (hasBoughtToken) {
+                            showCalloutDialog = true
+                        } else {
+                            onCopyMintToast(strings.toastBuyRequiredForCallout)
+                        }
+                    },
                     modifier = Modifier
                         .height(34.dp)
                         .testTag("analyzer_callout_button"),
                     shape = RoundedCornerShape(11.dp),
-                    color = BravexoBrandBlue.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, BravexoBrandTeal.copy(alpha = 0.7f))
+                    color = if (hasBoughtToken) BravexoWarnAmberDim else BravexoMidnight,
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasBoughtToken) BravexoWarnAmber.copy(alpha = 0.85f) else BravexoGlassBorder
+                    )
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Campaign,
-                            contentDescription = "Dodaj callout",
-                            tint = BravexoBrandTeal,
-                            modifier = Modifier.size(15.dp)
+                            imageVector = if (hasBoughtToken) Icons.Rounded.Campaign else Icons.Rounded.Lock,
+                            contentDescription = if (hasBoughtToken) strings.analyzerAddCallout else strings.analyzerBuyToCalloutHint,
+                            tint = if (hasBoughtToken) BravexoWarnAmber else BravexoTextMuted,
+                            modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Call",
                             fontSize = 11.sp,
-                            color = BravexoTextPrimary,
+                            color = if (hasBoughtToken) BravexoTextPrimary else BravexoTextMuted,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -886,6 +901,81 @@ fun AnalyzerScreen(
             }
         }
 
+        // 3B. PUMP.FUN-STYLE TRADE CALLOUT BANNER (UNLOCKED AFTER BUYING THIS TOKEN)
+        if (hasBoughtToken) {
+            val latestBuy = remember(userFills) { userFills.lastOrNull { it.side == "BUY" } }
+            val entryMcap = position?.avgEntryMcapUsd?.takeIf { it > 0.0 }
+                ?: latestBuy?.marketCapUsd
+                ?: token.marketCapUsd
+            NeonGlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("trade_callout_unlocked_card"),
+                cornerRadius = 17.dp,
+                accentStart = BravexoWarnAmber,
+                accentEnd = BravexoBrandTeal,
+                contentPadding = 12.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(BravexoWarnAmberDim)
+                                .border(0.9.dp, BravexoWarnAmber.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Campaign,
+                                contentDescription = null,
+                                tint = BravexoWarnAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(9.dp))
+                        Column {
+                            Text(
+                                text = strings.analyzerAddCallout,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = BravexoTextPrimary
+                            )
+                            Text(
+                                text = "${strings.calloutsCallMc} ${BravexoFormat.formatUsdCompact(entryMcap)}  |  ${strings.calloutsLiveMc} ${BravexoFormat.formatUsdCompact(token.marketCapUsd)}",
+                                style = MonoMetricSmall,
+                                fontSize = 9.5.sp,
+                                color = BravexoBrandTeal
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { showCalloutDialog = true },
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("trade_add_callout_cta"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BravexoWarnAmber,
+                            contentColor = BravexoBgDeep
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                    ) {
+                        Text("Callout", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+
         // 4. RISK, AUDIT & MOMENTUM ANALYZER
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
@@ -1116,7 +1206,29 @@ fun AnalyzerScreen(
                                         color = BravexoTextMuted
                                     )
                                 }
-                                if (!isBuy && f.isClosingTrade) {
+                                if (isBuy) {
+                                    Surface(
+                                        onClick = { showCalloutDialog = true },
+                                        modifier = Modifier.testTag("fill_callout_button_${f.id}"),
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = BravexoWarnAmberDim,
+                                        border = BorderStroke(0.9.dp, BravexoWarnAmber.copy(alpha = 0.75f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Campaign,
+                                                contentDescription = "Dodaj callout na trade",
+                                                tint = BravexoWarnAmber,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Callout", style = MonoMetricSmall, fontWeight = FontWeight.Bold, color = BravexoTextPrimary)
+                                        }
+                                    }
+                                } else if (f.isClosingTrade) {
                                     Surface(
                                         onClick = { onReplayClip(f) },
                                         shape = RoundedCornerShape(9.dp),
@@ -1151,18 +1263,18 @@ fun AnalyzerScreen(
         AlertDialog(
             onDismissRequest = { showCalloutDialog = false },
             containerColor = BravexoGlassFillElevated,
-            title = { Text("Callout: ${token.symbol}", color = BravexoTextPrimary) },
+            title = { Text("${strings.analyzerCalloutDialogTitle}: ${token.symbol}", color = BravexoTextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Call MC: ${BravexoFormat.formatUsdCompact(token.marketCapUsd)}",
+                        text = "${strings.calloutsCallMc}: ${BravexoFormat.formatUsdCompact(token.marketCapUsd)}",
                         style = MonoMetricSmall,
                         color = BravexoBrandTeal
                     )
                     OutlinedTextField(
                         value = calloutNote,
                         onValueChange = { calloutNote = it },
-                        label = { Text("Teza / notatka") },
+                        label = { Text(strings.analyzerCalloutNoteLabel) },
                         minLines = 2,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = BravexoBrandTeal,
@@ -1182,12 +1294,12 @@ fun AnalyzerScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = BravexoBrandTeal, contentColor = BravexoBgDeep)
                 ) {
-                    Text("Zapisz", fontWeight = FontWeight.Bold)
+                    Text(strings.analyzerPublishCallout, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCalloutDialog = false }) {
-                    Text("Anuluj", color = BravexoTextSecondary)
+                    Text(strings.analyzerCancel, color = BravexoTextSecondary)
                 }
             }
         )

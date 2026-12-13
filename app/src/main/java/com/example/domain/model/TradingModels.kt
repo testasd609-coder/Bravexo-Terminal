@@ -5,8 +5,10 @@ enum class AppTab {
     DATABASE,
     CALLOUTS,
     ANALYZER,
+    LEADERBOARDS,
     PORTFOLIO,
-    PROFILE
+    PROFILE,
+    ADMIN
 }
 
 enum class TradingSimulatorMode(

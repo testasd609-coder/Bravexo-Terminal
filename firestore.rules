@@ -1,0 +1,297 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Security Primitives ---
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() >= 5 &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return hasVerifiedEmail() &&
+        request.auth.token.email.lower() == 'testasd609@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // --- Entity Validation Blueprints ---
+
+    function isValidAdminGrant(data) {
+      return data.keys().hasAll(['uid', 'email', 'username', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'username', 'grantedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 32 &&
+        data.grantedAt is timestamp && data.grantedAt <= request.time;
+    }
+
+    function isValidTerminalAccount(data) {
+      return data.keys().hasAll([
+          'username', 'usernameLower', 'email', 'emailLower', 'role',
+          'passwordHash', 'passwordSalt', 'ownerUid', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'username', 'usernameLower', 'email', 'emailLower', 'role',
+          'passwordHash', 'passwordSalt', 'ownerUid', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 32 &&
+        data.usernameLower is string && data.usernameLower.size() >= 3 && data.usernameLower.size() <= 32 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.emailLower is string && data.emailLower.size() >= 5 && data.emailLower.size() <= 120 &&
+        data.role in ['ADMIN', 'USER'] &&
+        data.passwordHash is string && data.passwordHash.size() >= 16 && data.passwordHash.size() <= 128 &&
+        data.passwordSalt is string && data.passwordSalt.size() >= 8 && data.passwordSalt.size() <= 64 &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAccessRequest(data) {
+      return data.keys().hasAll([
+          'requesterUid', 'requestedUsername', 'email', 'note',
+          'status', 'deliveryStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requesterUid', 'requestedUsername', 'email', 'note',
+          'status', 'deliveryStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128 &&
+        data.requestedUsername is string && data.requestedUsername.size() >= 3 && data.requestedUsername.size() <= 32 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.note is string && data.note.size() <= 400 &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        data.deliveryStatus is string && data.deliveryStatus.size() <= 160 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLegalConsent(consent) {
+      return consent is map &&
+        consent.keys().hasAll(['accepted', 'version', 'acceptedAt']) &&
+        consent.keys().hasOnly(['accepted', 'version', 'acceptedAt']) &&
+        consent.accepted is bool &&
+        consent.version is string && consent.version.size() >= 1 && consent.version.size() <= 20 &&
+        consent.acceptedAt is timestamp && consent.acceptedAt <= request.time;
+    }
+
+    function isValidUserProfileSync(data) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'handle', 'bio', 'displayCurrency',
+          'solBalance', 'usdcBalance', 'xp', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'displayName', 'handle', 'bio', 'displayCurrency',
+          'solBalance', 'usdcBalance', 'xp', 'lastHandleChangeMillis', 'legalConsent', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 40 &&
+        data.bio is string && data.bio.size() <= 240 &&
+        data.displayCurrency in ['SOL', 'USD'] &&
+        data.solBalance is number && data.solBalance >= 0 && data.solBalance <= 100000000 &&
+        data.usdcBalance is number && data.usdcBalance >= 0 && data.usdcBalance <= 10000000000 &&
+        data.xp is int && data.xp >= 0 && data.xp <= 100000000 &&
+        (!('lastHandleChangeMillis' in data) || (data.lastHandleChangeMillis is int && data.lastHandleChangeMillis >= 0 && data.lastHandleChangeMillis <= 9999999999999)) &&
+        (!('legalConsent' in data) || isValidLegalConsent(data.legalConsent)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll([
+          'userId', 'username', 'displayName', 'handle',
+          'realizedPnlSol', 'totalPnlSol', 'totalPnlUsd',
+          'winRatePercent', 'closedTrades', 'totalPortfolioSol', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'username', 'displayName', 'handle',
+          'realizedPnlSol', 'totalPnlSol', 'totalPnlUsd',
+          'winRatePercent', 'closedTrades', 'totalPortfolioSol', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 40 &&
+        data.realizedPnlSol is number && data.realizedPnlSol >= -100000000 && data.realizedPnlSol <= 100000000 &&
+        data.totalPnlSol is number && data.totalPnlSol >= -100000000 && data.totalPnlSol <= 100000000 &&
+        data.totalPnlUsd is number && data.totalPnlUsd >= -10000000000 && data.totalPnlUsd <= 10000000000 &&
+        data.winRatePercent is number && data.winRatePercent >= 0 && data.winRatePercent <= 100 &&
+        data.closedTrades is int && data.closedTrades >= 0 && data.closedTrades <= 1000000 &&
+        data.totalPortfolioSol is number && data.totalPortfolioSol >= 0 && data.totalPortfolioSol <= 100000000 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- Collection Rules ---
+
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(adminUid) && isValidAdminGrant(incoming()) &&
+        incoming().uid == adminUid && isAdmin();
+      allow update: if isSignedIn() && isValidId(adminUid) && isValidAdminGrant(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().grantedAt == existing().grantedAt &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'username']);
+      allow delete: if isSignedIn() && isValidId(adminUid) && isAdmin();
+    }
+
+    match /terminal_accounts/{accountId} {
+      allow get: if isSignedIn() && isValidId(accountId) && (
+        isAdmin() ||
+        existing().ownerUid == request.auth.uid ||
+        (hasVerifiedEmail() && existing().emailLower == request.auth.token.email.lower())
+      );
+
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().ownerUid == request.auth.uid ||
+        (hasVerifiedEmail() && existing().emailLower == request.auth.token.email.lower())
+      );
+
+      allow create: if isSignedIn() && isValidId(accountId) && isValidTerminalAccount(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        isAdmin();
+
+      allow update: if isSignedIn() && isValidId(accountId) && isValidTerminalAccount(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().username == existing().username &&
+        incoming().usernameLower == existing().usernameLower && (
+          // Action: Admin account management
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'email', 'emailLower', 'role', 'passwordHash', 'passwordSalt', 'ownerUid', 'updatedAt'
+          ])) ||
+          // Action: Assigned verified user binds their own UID once on login
+          (hasVerifiedEmail() &&
+            existing().emailLower == request.auth.token.email.lower() &&
+            (existing().ownerUid == '' || existing().ownerUid == request.auth.uid) &&
+            incoming().ownerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'updatedAt']))
+        );
+
+      allow delete: if isSignedIn() && isValidId(accountId) && (
+        isAdmin() ||
+        (existing().ownerUid == request.auth.uid && existing().role != 'ADMIN')
+      );
+    }
+
+    match /access_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        isAdmin() || existing().requesterUid == request.auth.uid
+      );
+
+      allow list: if isSignedIn() && (
+        isAdmin() || existing().requesterUid == request.auth.uid
+      );
+
+      allow create: if isSignedIn() && isValidId(requestId) && isValidAccessRequest(incoming()) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'PENDING';
+
+      allow update: if isSignedIn() && isValidId(requestId) && isValidAccessRequest(incoming()) &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().requestedUsername == existing().requestedUsername &&
+        incoming().email == existing().email &&
+        incoming().note == existing().note && (
+          // Action: Admin approves/rejects or updates delivery state
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'deliveryStatus', 'updatedAt'
+          ])) ||
+          // Action: Requester updates email webhook deliveryStatus while still PENDING
+          (existing().requesterUid == request.auth.uid &&
+            existing().status == 'PENDING' &&
+            incoming().status == 'PENDING' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus', 'updatedAt']))
+        );
+
+      allow delete: if isSignedIn() && isValidId(requestId) && (
+        isAdmin() || existing().requesterUid == request.auth.uid
+      );
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId || isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() && isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfileSync(incoming()) &&
+        incoming().userId == request.auth.uid;
+
+      allow update: if isSignedIn() && isValidId(userId) &&
+        isValidUserProfileSync(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'handle', 'bio', 'displayCurrency', 'solBalance', 'usdcBalance', 'xp', 'lastHandleChangeMillis', 'legalConsent', 'updatedAt'
+          ])) ||
+          isAdmin()
+        );
+
+      allow delete: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId || isAdmin()
+      );
+
+      match /{subcollection}/{docId} {
+        allow get, list, delete: if isSignedIn() && isValidId(userId) && (
+          request.auth.uid == userId || isAdmin()
+        );
+      }
+    }
+
+    match /leaderboard/{userId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn() && isValidId(userId) &&
+        (request.auth.uid == userId || isAdmin()) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().userId == userId;
+
+      allow update: if isSignedIn() && isValidId(userId) &&
+        (request.auth.uid == userId || isAdmin()) &&
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().userId == existing().userId;
+
+      allow delete: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId || isAdmin()
+      );
+    }
+  }
+}

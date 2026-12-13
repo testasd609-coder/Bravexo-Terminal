@@ -68,6 +68,7 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.LaunchpadBadge
 import com.example.ui.components.NeonGlassCard
 import com.example.ui.components.SocialAndAuditStrip
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.BravexoAuroraViolet
 import com.example.ui.theme.BravexoBgDeep
 import com.example.ui.theme.BravexoBrandBlue
@@ -105,6 +106,7 @@ fun DatabaseScreen(
     onOpenChart: (TokenEntity) -> Unit,
     onQuickBuy: (TokenEntity) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val listState = rememberLazyListState()
     val totalPages = ceil(totalMatches.toDouble() / params.pageSize.toDouble()).toInt().coerceAtLeast(1)
 
@@ -153,7 +155,7 @@ fun DatabaseScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "SQLite Token Vault",
+                                text = strings.dbTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = BravexoTextPrimary
@@ -194,7 +196,7 @@ fun DatabaseScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(5.dp))
-                        Text("Deep Sync", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(strings.dbDeepSyncBtn, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
 

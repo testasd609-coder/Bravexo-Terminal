@@ -69,12 +69,14 @@ sealed class PumpPortalEvent {
 class PumpPortalWebSocketClient(
     private val scope: CoroutineScope
 ) {
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .pingInterval(20, TimeUnit.SECONDS)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    private val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .pingInterval(20, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
     private val _events = MutableSharedFlow<PumpPortalEvent>(extraBufferCapacity = 256)
     val events: SharedFlow<PumpPortalEvent> = _events.asSharedFlow()

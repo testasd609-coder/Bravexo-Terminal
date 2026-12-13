@@ -30,11 +30,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CandlestickChart
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CurrencyExchange
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -70,6 +72,7 @@ import com.example.data.local.entity.WalletStateEntity
 import com.example.domain.model.AppTab
 import com.example.domain.model.DisplayCurrency
 import com.example.domain.model.WsConnectionState
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.BravexoAuroraViolet
 import com.example.ui.theme.BravexoBgDeep
 import com.example.ui.theme.BravexoBrandBlue
@@ -119,6 +122,7 @@ fun BravexoTopHeader(
     onTogglePause: () -> Unit,
     onLogoClick: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -231,7 +235,7 @@ fun BravexoTopHeader(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CurrencyExchange,
-                        contentDescription = "Konwertuj SOL i USDC",
+                        contentDescription = strings.swapDesc,
                         tint = BravexoBrandTeal,
                         modifier = Modifier
                             .padding(7.dp)
@@ -274,7 +278,7 @@ fun BravexoTopHeader(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AccountBalanceWallet,
-                                contentDescription = "Portfel wirtualny",
+                                contentDescription = strings.walletTitle,
                                 tint = BravexoBrandTeal,
                                 modifier = Modifier.size(13.dp)
                             )
@@ -334,11 +338,11 @@ fun BravexoTopHeader(
                 else -> BravexoSellRose
             }
             val statusText = when {
-                isPaused -> "PAUSED"
-                wsState == WsConnectionState.CONNECTED -> "LIVE"
-                wsState == WsConnectionState.CONNECTING -> "SYNC"
-                wsState == WsConnectionState.RECONNECTING -> "RECON"
-                else -> "OFF"
+                isPaused -> strings.statusPaused
+                wsState == WsConnectionState.CONNECTED -> strings.statusLive
+                wsState == WsConnectionState.CONNECTING -> strings.statusSync
+                wsState == WsConnectionState.RECONNECTING -> strings.statusReconnect
+                else -> strings.statusOff
             }
 
             Row(
@@ -450,7 +454,7 @@ fun BravexoTopHeader(
             ) {
                 Icon(
                     imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                    contentDescription = if (isPaused) "Wznow feed live" else "Wstrzymaj feed live",
+                    contentDescription = if (isPaused) strings.resumeFeedDesc else strings.pauseFeedDesc,
                     tint = if (isPaused) BravexoWarnAmber else BravexoBrandTeal,
                     modifier = Modifier
                         .padding(5.dp)
@@ -489,13 +493,16 @@ fun BravexoIconBottomBar(
     isAdmin: Boolean = false,
     openPositionsCount: Int,
     calloutsCount: Int,
+    pendingRequestsCount: Int = 0,
     onSelectTab: (AppTab) -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val compactMode = isAdmin
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = if (compactMode) 6.dp else 10.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -526,61 +533,98 @@ fun BravexoIconBottomBar(
                             )
                         )
                     )
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(horizontal = if (compactMode) 3.dp else 4.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compactMode) 1.dp else 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomIconTabItem(
                     icon = Icons.Rounded.Radar,
-                    contentDesc = "Trenches",
+                    contentDesc = strings.navTrenches,
                     selected = selectedTab == AppTab.TRENCHES,
                     badgeCount = 0,
+                    compact = compactMode,
                     testTag = "nav_tab_trenches",
+                    modifier = Modifier.weight(1f),
                     onClick = { onSelectTab(AppTab.TRENCHES) }
                 )
                 if (isAdmin) {
                     BottomIconTabItem(
                         icon = Icons.Rounded.Storage,
-                        contentDesc = "Database",
+                        contentDesc = strings.navDatabase,
                         selected = selectedTab == AppTab.DATABASE,
                         badgeCount = 0,
+                        compact = true,
                         testTag = "nav_tab_database",
+                        modifier = Modifier.weight(1f),
                         onClick = { onSelectTab(AppTab.DATABASE) }
                     )
                 }
                 BottomIconTabItem(
                     icon = Icons.Rounded.Campaign,
-                    contentDesc = "Callouts",
+                    contentDesc = strings.navCallouts,
                     selected = selectedTab == AppTab.CALLOUTS,
                     badgeCount = calloutsCount.coerceAtMost(99),
                     showDotOnly = calloutsCount > 0,
+                    compact = compactMode,
                     testTag = "nav_tab_callouts",
+                    modifier = Modifier.weight(1f),
                     onClick = { onSelectTab(AppTab.CALLOUTS) }
                 )
                 BottomIconTabItem(
                     icon = Icons.Rounded.CandlestickChart,
-                    contentDesc = "Analyzer",
+                    contentDesc = strings.navAnalyzer,
                     selected = selectedTab == AppTab.ANALYZER,
                     badgeCount = 0,
+                    compact = compactMode,
                     testTag = "nav_tab_analyzer",
+                    modifier = Modifier.weight(1f),
                     onClick = { onSelectTab(AppTab.ANALYZER) }
                 )
                 BottomIconTabItem(
+                    icon = Icons.Rounded.EmojiEvents,
+                    contentDesc = strings.navLeaderboards,
+                    selected = selectedTab == AppTab.LEADERBOARDS,
+                    badgeCount = 0,
+                    accentTint = BravexoWarnAmber,
+                    compact = compactMode,
+                    testTag = "nav_tab_leaderboards",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectTab(AppTab.LEADERBOARDS) }
+                )
+                BottomIconTabItem(
                     icon = Icons.Rounded.AccountBalanceWallet,
-                    contentDesc = "Portfolio",
+                    contentDesc = strings.navPortfolio,
                     selected = selectedTab == AppTab.PORTFOLIO,
                     badgeCount = openPositionsCount,
+                    compact = compactMode,
                     testTag = "nav_tab_portfolio",
+                    modifier = Modifier.weight(1f),
                     onClick = { onSelectTab(AppTab.PORTFOLIO) }
                 )
                 BottomIconTabItem(
                     icon = Icons.Rounded.Person,
-                    contentDesc = "Profil",
+                    contentDesc = strings.navProfile,
                     selected = selectedTab == AppTab.PROFILE,
                     badgeCount = 0,
+                    compact = compactMode,
                     testTag = "nav_tab_profile",
+                    modifier = Modifier.weight(1f),
                     onClick = { onSelectTab(AppTab.PROFILE) }
                 )
+                if (isAdmin) {
+                    BottomIconTabItem(
+                        icon = Icons.Rounded.AdminPanelSettings,
+                        contentDesc = strings.navAdmin,
+                        selected = selectedTab == AppTab.ADMIN,
+                        badgeCount = pendingRequestsCount.coerceAtMost(99),
+                        badgeColor = BravexoWarnAmber,
+                        accentTint = BravexoWarnAmber,
+                        compact = true,
+                        testTag = "nav_tab_admin",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSelectTab(AppTab.ADMIN) }
+                    )
+                }
             }
         }
     }
@@ -593,7 +637,11 @@ private fun BottomIconTabItem(
     selected: Boolean,
     badgeCount: Int,
     showDotOnly: Boolean = false,
+    badgeColor: Color = BravexoBuyGreen,
+    accentTint: Color = BravexoBrandTeal,
+    compact: Boolean = false,
     testTag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val iconColor by animateColorAsState(
@@ -601,7 +649,7 @@ private fun BottomIconTabItem(
         label = "tab_icon_color"
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.14f else 0.96f,
+        targetValue = if (selected) 1.12f else 0.96f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -610,17 +658,17 @@ private fun BottomIconTabItem(
     )
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .minimumInteractiveComponentSize()
-            .size(48.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(48.dp)
+            .clip(RoundedCornerShape(15.dp))
             .then(
                 if (selected) {
                     Modifier
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    BravexoBrandTeal.copy(alpha = 0.34f),
+                                    accentTint.copy(alpha = 0.34f),
                                     BravexoBrandBlue.copy(alpha = 0.22f),
                                     Color.Transparent
                                 )
@@ -628,8 +676,8 @@ private fun BottomIconTabItem(
                         )
                         .border(
                             width = 1.dp,
-                            brush = Brush.linearGradient(listOf(BravexoBrandTeal, BravexoBrandBlue)),
-                            shape = RoundedCornerShape(16.dp)
+                            brush = Brush.linearGradient(listOf(accentTint, BravexoBrandBlue)),
+                            shape = RoundedCornerShape(15.dp)
                         )
                 } else {
                     Modifier
@@ -644,7 +692,7 @@ private fun BottomIconTabItem(
             contentDescription = contentDesc,
             tint = iconColor,
             modifier = Modifier
-                .size(23.dp)
+                .size(if (compact) 20.dp else 22.dp)
                 .scale(iconScale)
         )
 
@@ -653,10 +701,10 @@ private fun BottomIconTabItem(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 3.dp)
-                    .width(16.dp)
+                    .width(14.dp)
                     .height(2.5.dp)
                     .clip(CircleShape)
-                    .background(Brush.horizontalGradient(listOf(BravexoBrandBlue, BravexoBrandTeal)))
+                    .background(Brush.horizontalGradient(listOf(BravexoBrandBlue, accentTint)))
             )
         }
 
@@ -665,19 +713,19 @@ private fun BottomIconTabItem(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 7.dp, end = 8.dp)
+                        .padding(top = 7.dp, end = 7.dp)
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(BravexoBrandTeal)
+                        .background(accentTint)
                         .border(1.dp, BravexoBgDeep, CircleShape)
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 4.dp, end = 4.dp)
+                        .padding(top = 4.dp, end = 3.dp)
                         .clip(CircleShape)
-                        .background(BravexoBuyGreen)
+                        .background(badgeColor)
                         .padding(horizontal = 4.dp, vertical = 1.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -711,6 +759,7 @@ fun VirtualWalletDialog(
     onPriorityFeeChange: (Double) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Dialog(onDismissRequest = onDismiss) {
         NeonGlassCard(
             modifier = Modifier.fillMaxWidth(),
@@ -729,12 +778,12 @@ fun VirtualWalletDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = "Wirtualny Portfel",
+                            text = strings.walletTitle,
                             style = MaterialTheme.typography.titleMedium,
                             color = BravexoTextPrimary
                         )
                         Text(
-                            text = "SOL + USDC PAPER VAULT",
+                            text = strings.walletSubtitle,
                             style = MonoMetricSmall,
                             fontSize = 9.sp,
                             letterSpacing = 1.2.sp,
@@ -745,7 +794,7 @@ fun VirtualWalletDialog(
                 IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Zamknij okno portfela",
+                        contentDescription = strings.walletCloseDesc,
                         tint = BravexoTextSecondary
                     )
                 }
@@ -776,7 +825,7 @@ fun VirtualWalletDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Laczna wartosc portfela",
+                            text = strings.walletTotalEquity,
                             style = MaterialTheme.typography.labelMedium,
                             color = BravexoTextSecondary
                         )
@@ -787,7 +836,7 @@ fun VirtualWalletDialog(
                             border = BorderStroke(0.8.dp, BravexoBrandTeal)
                         ) {
                             Text(
-                                text = "Widok: ${displayCurrency.label}",
+                                text = "${strings.walletViewPrefix}: ${displayCurrency.label}",
                                 style = MonoMetricSmall,
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -815,7 +864,6 @@ fun VirtualWalletDialog(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Quick Convert SOL <-> USDC button
             Button(
                 onClick = {
                     onDismiss()
@@ -837,7 +885,7 @@ fun VirtualWalletDialog(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Konwertuj SOL / USDC / Tokeny", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                Text(strings.walletConvertAssets, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -847,14 +895,14 @@ fun VirtualWalletDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 WalletPnlTile(
-                    label = "Unrealized PnL",
+                    label = strings.walletUnrealizedPnl,
                     solValue = unrealizedPnlSol,
                     solPriceUsd = solPriceUsd,
                     displayCurrency = displayCurrency,
                     modifier = Modifier.weight(1f)
                 )
                 WalletPnlTile(
-                    label = "Realized PnL",
+                    label = strings.walletRealizedPnl,
                     solValue = wallet.realizedPnlSol,
                     solPriceUsd = solPriceUsd,
                     displayCurrency = displayCurrency,
@@ -865,7 +913,7 @@ fun VirtualWalletDialog(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Priority Fee (SOL)",
+                text = strings.walletPriorityFee,
                 style = MaterialTheme.typography.labelMedium,
                 color = BravexoTextSecondary
             )
@@ -925,7 +973,7 @@ fun VirtualWalletDialog(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Top Up +10", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    Text(strings.walletTopUp, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                 }
 
                 OutlinedButton(
@@ -944,7 +992,7 @@ fun VirtualWalletDialog(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Reset", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(strings.walletReset, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             }
         }

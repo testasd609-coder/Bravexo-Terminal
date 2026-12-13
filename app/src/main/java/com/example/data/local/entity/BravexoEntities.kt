@@ -178,11 +178,23 @@ data class ProfileEntity(
     @PrimaryKey val id: Int = 1,
     val displayName: String = "Bravexo Trader",
     val handle: String = "@bravexo_trader",
-    val bio: String = "Paper trading memecoinow z danymi live z Pump.fun i Solana DEX.",
+    val bio: String = "",
     val avatarUri: String = "",
     val xp: Long = 0L,
-    val updatedAtMillis: Long = System.currentTimeMillis()
-)
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val lastHandleChangeMillis: Long = 0L,
+    val boundUsername: String = ""
+) {
+    fun remainingHandleCooldownMs(nowMillis: Long = System.currentTimeMillis()): Long {
+        if (lastHandleChangeMillis <= 0L) return 0L
+        val elapsed = nowMillis - lastHandleChangeMillis
+        return (HANDLE_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
+    }
+
+    companion object {
+        const val HANDLE_COOLDOWN_MS: Long = 7L * 24L * 60L * 60L * 1000L
+    }
+}
 
 @Entity(
     tableName = "auth_accounts",

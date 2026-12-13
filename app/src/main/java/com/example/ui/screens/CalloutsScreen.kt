@@ -68,6 +68,7 @@ import com.example.ui.components.CircularCurveTokenAvatar
 import com.example.ui.components.GlassCard
 import com.example.ui.components.LaunchpadBadge
 import com.example.ui.components.NeonGlassCard
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.BravexoAuroraViolet
 import com.example.ui.theme.BravexoBgDeep
 import com.example.ui.theme.BravexoBrandBlue
@@ -102,18 +103,17 @@ private val CALLOUT_FILTERS = listOf(
 @Composable
 fun CalloutsScreen(
     callouts: List<CalloutEntity>,
-    availableTokens: List<TokenEntity>,
     tokensByMint: Map<String, TokenEntity>,
     quickBuySol: Double,
     scrollResetCounter: Int,
-    onAddManualCallout: (TokenEntity, String) -> Unit,
     onDeleteCallout: (Long) -> Unit,
     onOpenChart: (String) -> Unit,
+    onGoToAnalyzer: () -> Unit = {},
     onQuickBuy: (TokenEntity) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val listState = rememberLazyListState()
     var selectedFilter by remember { mutableStateOf("ALL") }
-    var showAddDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(scrollResetCounter) {
         listState.scrollToItem(0)
@@ -181,13 +181,13 @@ fun CalloutsScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "Alpha Signal Radar",
+                                text = strings.calloutsTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = BravexoTextPrimary
                             )
                             Text(
-                                text = "Auto-skaner on-chain + dziennik tez",
+                                text = strings.calloutsSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontSize = 11.sp,
                                 color = BravexoTextSecondary
@@ -195,19 +195,21 @@ fun CalloutsScreen(
                         }
                     }
 
-                    Button(
-                        onClick = { showAddDialog = true },
-                        modifier = Modifier.testTag("add_callout_button"),
+                    OutlinedButton(
+                        onClick = onGoToAnalyzer,
+                        modifier = Modifier.testTag("callouts_open_chart_button"),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BravexoBrandTeal,
-                            contentColor = BravexoBgDeep
-                        ),
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp)
+                        border = BorderStroke(1.dp, BravexoBrandTeal.copy(alpha = 0.75f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.CandlestickChart,
+                            contentDescription = null,
+                            tint = BravexoBrandTeal,
+                            modifier = Modifier.size(15.dp)
+                        )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Callout", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(strings.calloutsChartBtn, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BravexoTextPrimary)
                     }
                 }
 
@@ -268,13 +270,13 @@ fun CalloutsScreen(
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         CalloutKpiCard(
-                            label = "Sr. Peak ATH",
+                            label = strings.calloutsAvgPeak,
                             value = "${String.format(Locale.US, "%.2f", avgMultiplier)}x",
                             accent = BravexoBrandTeal,
                             modifier = Modifier.weight(1f)
                         )
                         CalloutKpiCard(
-                            label = "Top Performer",
+                            label = strings.calloutsBestCall,
                             value = topPerformer?.let { "${it.first.symbol} ${String.format(Locale.US, "%.1f", it.second)}x" } ?: "-",
                             accent = BravexoWarnAmber,
                             modifier = Modifier.weight(1.25f)
@@ -307,13 +309,13 @@ fun CalloutsScreen(
             item(key = "callouts_empty", contentType = "empty") {
                 GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = 22.dp) {
                     Text(
-                        text = "Brak sygnalow w tej kategorii",
+                        text = strings.calloutsEmptyTitle,
                         style = MaterialTheme.typography.titleSmall,
                         color = BravexoTextPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Skaner automatycznie zapisuje realne ruchy on-chain (Graduation, Breakout, Fresh Runner, Migrated). Mozesz tez dodac wlasny callout z teza.",
+                        text = strings.calloutsEmptyBody,
                         style = MaterialTheme.typography.bodySmall,
                         color = BravexoTextSecondary
                     )
@@ -345,17 +347,6 @@ fun CalloutsScreen(
                 )
             }
         }
-    }
-
-    if (showAddDialog) {
-        AddManualCalloutDialog(
-            tokens = availableTokens.take(40),
-            onConfirm = { token, note ->
-                onAddManualCallout(token, note)
-                showAddDialog = false
-            },
-            onDismiss = { showAddDialog = false }
-        )
     }
 }
 
@@ -580,93 +571,4 @@ private fun CalloutMetricCol(label: String, value: String, color: Color) {
         Text(label, style = MaterialTheme.typography.bodySmall, fontSize = 9.sp, color = BravexoTextMuted)
         Text(value, style = MonoMetricSmall, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = color)
     }
-}
-
-@Composable
-private fun AddManualCalloutDialog(
-    tokens: List<TokenEntity>,
-    onConfirm: (TokenEntity, String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var search by remember { mutableStateOf("") }
-    var selectedToken by remember { mutableStateOf(tokens.firstOrNull()) }
-    var note by remember { mutableStateOf("") }
-
-    val matching = remember(tokens, search) {
-        if (search.isBlank()) tokens.take(6)
-        else tokens.filter {
-            it.symbol.contains(search, true) || it.name.contains(search, true) || it.mint.contains(search, true)
-        }.take(6)
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = BravexoGlassFillElevated,
-        title = { Text("Nowy Callout", color = BravexoTextPrimary) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    label = { Text("Filtruj token") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BravexoBrandTeal,
-                        unfocusedBorderColor = BravexoGlassBorder,
-                        focusedTextColor = BravexoTextPrimary,
-                        unfocusedTextColor = BravexoTextPrimary
-                    )
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    matching.forEach { tok ->
-                        FilterPillChip(
-                            label = tok.symbol,
-                            selected = selectedToken?.mint == tok.mint,
-                            accent = BravexoBrandTeal,
-                            onClick = { selectedToken = tok }
-                        )
-                    }
-                }
-                selectedToken?.let {
-                    Text(
-                        text = "Wybrany: ${it.symbol} (${BravexoFormat.formatUsdCompact(it.marketCapUsd)})",
-                        style = MonoMetricSmall,
-                        color = BravexoBrandTeal
-                    )
-                }
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("Teza / notatka tradera") },
-                    minLines = 2,
-                    maxLines = 4,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BravexoBrandTeal,
-                        unfocusedBorderColor = BravexoGlassBorder,
-                        focusedTextColor = BravexoTextPrimary,
-                        unfocusedTextColor = BravexoTextPrimary
-                    )
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { selectedToken?.let { onConfirm(it, note) } },
-                enabled = selectedToken != null,
-                colors = ButtonDefaults.buttonColors(containerColor = BravexoBrandTeal, contentColor = BravexoBgDeep)
-            ) {
-                Text("Zapisz Callout", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Anuluj", color = BravexoTextSecondary)
-            }
-        }
-    )
 }

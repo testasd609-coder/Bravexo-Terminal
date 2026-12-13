@@ -31,13 +31,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.RemoveRedEye
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -51,9 +56,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,13 +75,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
 import com.example.data.remote.AccessRequestMailer
-import com.example.data.repository.AccessRequestSubmitResult
+import com.example.data.remote.CloudAccessRequest
+import com.example.data.remote.CloudAccessRequestOutcome
+import com.example.data.remote.CloudAuthRepository
 import com.example.ui.components.BravexoMorphingLogo
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NeonGlassCard
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.BravexoAuroraViolet
 import com.example.ui.theme.BravexoBgDeep
 import com.example.ui.theme.BravexoBrandBlue
@@ -94,35 +106,49 @@ import com.example.ui.theme.BravexoTextSecondary
 import com.example.ui.theme.BravexoWarnAmber
 import com.example.ui.theme.MonoMetricSmall
 import com.example.ui.theme.SpaceGroteskFamily
+import com.example.util.attemptAutoSignIn
+import com.example.util.onGoogleSignInClicked
+import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.delay
 
 private enum class AuthGateMode {
     LOGIN,
-    REQUEST_ACCESS,
-    ADMIN_SETUP
+    REQUEST_ACCESS
 }
 
 /**
- * Full-screen Cyber-Glass Login & Request-Access Gate shown immediately on app launch.
- * Supports:
- * - Login via account username OR email + password (PBKDF2-HMAC-SHA256 verified)
- * - "Nie masz konta? Popros o dostep juz teraz ->" form auto-dispatching to kontakt@bravexo.pl
- * - One-time first-run Admin password claim flow (locks itself permanently once configured)
+ * Full-screen Global Cloud Auth Gate shown on app launch.
+ * - Step 1: Google Sign-In via Jetpack Credential Manager (authenticates cloud Firestore access).
+ * - Step 2: Global Bravexo Terminal login (username or email + password) OR
+ *   "Nie masz konta? Popros o dostep juz teraz ->" saving requests globally to Firestore
+ *   and forwarding notifications to kontakt@bravexo.pl.
+ * - Zero public admin creation UI: regular users can never create an admin account.
  */
 @Composable
 fun AuthGateScreen(
-    hasConfiguredAdmin: Boolean,
+    googleUser: FirebaseUser?,
+    isCloudAdmin: Boolean,
     authError: String?,
     isBusy: Boolean,
-    lastAccessRequestResult: AccessRequestSubmitResult?,
+    myAccessRequests: List<CloudAccessRequest>,
+    lastAccessRequestResult: CloudAccessRequestOutcome?,
+    onGoogleAuthSynced: () -> Unit,
+    onGoogleSignOut: () -> Unit,
+    onQuickEnterAdmin: () -> Unit,
     onLogin: (identifier: String, password: String) -> Unit,
-    onClaimAdmin: (username: String, email: String, password: String) -> Unit,
     onSubmitAccessRequest: (username: String, email: String, note: String) -> Unit,
+    onEnterGuestPreview: () -> Unit,
     onClearFeedback: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
     var mode by remember { mutableStateOf(AuthGateMode.LOGIN) }
+    var googleSignInLoading by remember { mutableStateOf(false) }
+    var googleSignInError by remember { mutableStateOf<String?>(null) }
+    var attemptedSilentSignIn by remember { mutableStateOf(false) }
 
     // Login state
     var loginIdentifier by remember { mutableStateOf("") }
@@ -131,18 +157,26 @@ fun AuthGateScreen(
 
     // Access request state
     var reqUsername by remember { mutableStateOf("") }
-    var reqEmail by remember { mutableStateOf("") }
+    var reqEmail by remember(googleUser?.email) { mutableStateOf(googleUser?.email.orEmpty()) }
     var reqNote by remember { mutableStateOf("") }
-
-    // First-run Admin setup state
-    var adminUsername by remember { mutableStateOf("admin") }
-    var adminEmail by remember { mutableStateOf(AccessRequestMailer.SUPPORT_EMAIL) }
-    var adminPassword by remember { mutableStateOf("") }
-    var adminConfirmPassword by remember { mutableStateOf("") }
-    var adminPasswordVisible by remember { mutableStateOf(false) }
     var localValidationError by remember { mutableStateOf<String?>(null) }
 
-    val displayedError = localValidationError ?: authError
+    // Silent auto sign-in once on launch well after initial SurfaceSyncGroup frame settles
+    LaunchedEffect(googleUser) {
+        if (googleUser == null && !attemptedSilentSignIn) {
+            attemptedSilentSignIn = true
+            delay(1500L)
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = CredentialManager.create(context),
+                scope = scope,
+                onAuthSuccess = { onGoogleAuthSynced() },
+                onUnauthenticated = { /* Interactive button remains visible */ }
+            )
+        }
+    }
+
+    val displayedError = localValidationError ?: googleSignInError ?: authError
 
     Box(
         modifier = Modifier
@@ -162,595 +196,771 @@ fun AuthGateScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Official Bravexo Brand Pedestal
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
-                        .size(88.dp)
+                        .size(86.dp)
                         .clip(RoundedCornerShape(26.dp))
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    BravexoBrandTeal.copy(alpha = 0.22f),
+                                    BravexoBrandTeal.copy(alpha = 0.24f),
                                     Color(0xFF0A1733),
                                     BravexoBgDeep
                                 )
                             )
                         )
                         .border(
-                            width = 1.3.dp,
-                            brush = Brush.linearGradient(
-                                listOf(BravexoBrandBlue, BravexoBrandTeal, BravexoAuroraViolet)
-                            ),
+                            width = 1.2.dp,
+                            brush = Brush.linearGradient(listOf(BravexoBrandTeal, BravexoBrandBlue, BravexoAuroraViolet)),
                             shape = RoundedCornerShape(26.dp)
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    BravexoMorphingLogo(size = 66.dp, speedMultiplier = 0.9f, glowIntensity = 1.2f)
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "BRAVEXO",
-                    style = TextStyle(
-                        fontFamily = SpaceGroteskFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 28.sp,
-                        letterSpacing = 3.2.sp,
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(BravexoTextPrimary, BravexoMist, BravexoBrandTeal)
-                        )
+                    BravexoMorphingLogo(
+                        modifier = Modifier.size(64.dp),
+                        speedMultiplier = 1.05f,
+                        glowIntensity = 1.15f
                     )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = "BRAVEXO TERMINAL",
+                    fontFamily = SpaceGroteskFamily,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.8.sp,
+                    color = BravexoTextPrimary
                 )
                 Text(
-                    text = "SOLANA PRO PAPER TERMINAL  |  INVITE ACCESS",
+                    text = strings.authSubtitle,
                     style = MonoMetricSmall,
-                    fontSize = 9.5.sp,
-                    letterSpacing = 1.6.sp,
-                    color = BravexoBrandBlue,
+                    fontSize = 10.5.sp,
+                    color = BravexoBrandTeal,
                     textAlign = TextAlign.Center
                 )
             }
 
-            AnimatedContent(
-                targetState = mode,
-                label = "auth_gate_mode"
-            ) { activeMode ->
-                when (activeMode) {
-                    AuthGateMode.LOGIN -> {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+            if (googleUser == null) {
+                // STEP 1: Google Sign-In Gate (Mandatory for Global Firestore Access)
+                NeonGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 24.dp,
+                    accentStart = BravexoBrandTeal,
+                    accentEnd = BravexoBrandBlue,
+                    contentPadding = 18.dp
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(BravexoBrandTeal.copy(alpha = 0.14f))
+                                .border(1.dp, BravexoBrandTeal.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
+                            contentAlignment = Alignment.Center
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = strings.authCloudBadge,
+                                tint = BravexoBrandTeal,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+
+                        Text(
+                            text = strings.authStep1Title,
+                            fontFamily = SpaceGroteskFamily,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = BravexoTextPrimary,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Text(
+                            text = strings.authStep1Desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BravexoTextSecondary,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 18.sp
+                        )
+
+                        if (!displayedError.isNullOrBlank()) {
+                            AuthErrorBanner(message = displayedError)
+                        }
+
+                        // Primary Interactive Google Sign-In CTA
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(BravexoBrandTeal, BravexoBrandBlue)
+                                    )
+                                )
+                                .clickable(enabled = !googleSignInLoading) {
+                                    googleSignInError = null
+                                    localValidationError = null
+                                    onClearFeedback()
+                                    googleSignInLoading = true
+                                    onGoogleSignInClicked(
+                                        context = context,
+                                        credentialManager = CredentialManager.create(context),
+                                        scope = scope,
+                                        onAuthSuccess = {
+                                            googleSignInLoading = false
+                                            onGoogleAuthSynced()
+                                        },
+                                        onAuthError = { msg ->
+                                            googleSignInLoading = false
+                                            googleSignInError = msg
+                                        },
+                                        onAuthCancelled = {
+                                            googleSignInLoading = false
+                                        }
+                                    )
+                                }
+                                .testTag("google_sign_in_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (googleSignInLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = BravexoBgDeep,
+                                    strokeWidth = 2.4.dp
+                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = BravexoBgDeep,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = strings.authContinueGoogle,
+                                        fontFamily = SpaceGroteskFamily,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = BravexoBgDeep
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                        contentDescription = null,
+                                        tint = BravexoBgDeep,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Connected Google Cloud Bar
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 14.dp,
+                    contentPadding = 10.dp
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = strings.authConnectedGoogle,
+                                tint = BravexoBuyGreen,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.authCloudBadge,
+                                    style = MonoMetricSmall,
+                                    fontSize = 8.5.sp,
+                                    letterSpacing = 1.sp,
+                                    color = BravexoBuyGreen,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = googleUser.email ?: strings.authConnectedGoogle,
+                                    style = MonoMetricSmall,
+                                    fontSize = 10.5.sp,
+                                    color = BravexoTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onGoogleSignOut,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(BravexoSellRose.copy(alpha = 0.12f))
+                                .border(0.8.dp, BravexoSellRose.copy(alpha = 0.4f), CircleShape)
+                                .testTag("auth_switch_google_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = strings.authSwitchGoogle,
+                                tint = BravexoSellRose,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Verified Global Admin Quick-Entry (ONLY shown to verified owner/admin, NEVER to regular users)
+                if (isCloudAdmin) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, BravexoWarnAmber.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                            .clickable(enabled = !isBusy) { onQuickEnterAdmin() }
+                            .testTag("admin_quick_enter_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = BravexoWarnAmber.copy(alpha = 0.12f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AdminPanelSettings,
+                                contentDescription = strings.authAdminVerifiedTitle,
+                                tint = BravexoWarnAmber,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${strings.authAdminVerifiedTitle} (${CloudAuthRepository.PRIMARY_ADMIN_USERNAME})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = BravexoWarnAmber
+                                )
+                                Text(
+                                    text = strings.authEnterAdminNow,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BravexoTextSecondary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = BravexoWarnAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                // STEP 2: Login OR Request Access Card
+                AnimatedContent(
+                    targetState = mode,
+                    label = "auth_gate_mode"
+                ) { activeMode ->
+                    when (activeMode) {
+                        AuthGateMode.LOGIN -> {
+                            NeonGlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 24.dp,
+                                accentStart = BravexoBrandTeal,
+                                accentEnd = BravexoBrandBlue,
+                                contentPadding = 18.dp
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = strings.authLoginTitle,
+                                        fontFamily = SpaceGroteskFamily,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = BravexoTextPrimary
+                                    )
+                                    Text(
+                                        text = strings.authLoginSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = BravexoTextSecondary
+                                    )
+
+                                    if (!displayedError.isNullOrBlank()) {
+                                        AuthErrorBanner(message = displayedError)
+                                    }
+
+                                    AuthTextField(
+                                        value = loginIdentifier,
+                                        onValueChange = {
+                                            loginIdentifier = it
+                                            localValidationError = null
+                                            onClearFeedback()
+                                        },
+                                        label = strings.authUsernameOrEmail,
+                                        placeholder = "trader_sol / email@domain.com",
+                                        leadingIcon = Icons.Rounded.Person,
+                                        keyboardType = KeyboardType.Email,
+                                        testTag = "auth_login_identifier_input"
+                                    )
+
+                                    AuthTextField(
+                                        value = loginPassword,
+                                        onValueChange = {
+                                            loginPassword = it
+                                            localValidationError = null
+                                            onClearFeedback()
+                                        },
+                                        label = strings.authPassword,
+                                        placeholder = "••••••••",
+                                        leadingIcon = Icons.Rounded.Lock,
+                                        keyboardType = KeyboardType.Password,
+                                        isPassword = true,
+                                        passwordVisible = loginPasswordVisible,
+                                        onTogglePasswordVisibility = { loginPasswordVisible = !loginPasswordVisible },
+                                        testTag = "auth_login_password_input"
+                                    )
+
+                                    Spacer(modifier = Modifier.height(2.dp))
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp)
+                                            .clip(RoundedCornerShape(15.dp))
+                                            .background(
+                                                Brush.horizontalGradient(listOf(BravexoBrandTeal, BravexoBrandBlue))
+                                            )
+                                            .clickable(enabled = !isBusy) {
+                                                if (loginIdentifier.isBlank() || loginPassword.isBlank()) {
+                                                    localValidationError = strings.authLoginSubtitle
+                                                } else {
+                                                    localValidationError = null
+                                                    onLogin(loginIdentifier, loginPassword)
+                                                }
+                                            }
+                                            .testTag("auth_login_submit_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isBusy) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                color = BravexoBgDeep,
+                                                strokeWidth = 2.4.dp
+                                            )
+                                        } else {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = strings.authLoginButton,
+                                                    fontFamily = SpaceGroteskFamily,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = BravexoBgDeep
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                                    contentDescription = null,
+                                                    tint = BravexoBgDeep,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Request Access CTA underneath
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .border(0.9.dp, BravexoBrandTeal.copy(alpha = 0.38f), RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                localValidationError = null
+                                                onClearFeedback()
+                                                mode = AuthGateMode.REQUEST_ACCESS
+                                            }
+                                            .testTag("auth_open_request_access_button"),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = BravexoBrandTeal.copy(alpha = 0.08f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Text(
+                                                text = strings.authNoAccountCta,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = BravexoIceLight,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        AuthGateMode.REQUEST_ACCESS -> {
                             NeonGlassCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 cornerRadius = 24.dp,
                                 accentStart = BravexoBrandBlue,
-                                accentEnd = BravexoBrandTeal,
+                                accentEnd = BravexoAuroraViolet,
                                 contentPadding = 18.dp
                             ) {
-                                Text(
-                                    text = "Logowanie do Terminala",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = BravexoTextPrimary
-                                )
-                                Text(
-                                    text = "Zaloguj sie nazwa konta lub adresem email powiazanym z kontem.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = BravexoTextSecondary
-                                )
-
-                                Spacer(modifier = Modifier.height(14.dp))
-
-                                OutlinedTextField(
-                                    value = loginIdentifier,
-                                    onValueChange = {
-                                        loginIdentifier = it
-                                        localValidationError = null
-                                        onClearFeedback()
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("login_identifier_input"),
-                                    label = { Text("Nazwa konta lub email") },
-                                    singleLine = true,
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Person,
-                                            contentDescription = null,
-                                            tint = BravexoBrandTeal
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = authFieldColors()
-                                )
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                OutlinedTextField(
-                                    value = loginPassword,
-                                    onValueChange = {
-                                        loginPassword = it
-                                        localValidationError = null
-                                        onClearFeedback()
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("login_password_input"),
-                                    label = { Text("Haslo") },
-                                    singleLine = true,
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Lock,
-                                            contentDescription = null,
-                                            tint = BravexoBrandBlue
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        IconButton(onClick = { loginPasswordVisible = !loginPasswordVisible }) {
-                                            Icon(
-                                                imageVector = if (loginPasswordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                                contentDescription = "Pokaz lub ukryj haslo",
-                                                tint = BravexoTextSecondary
-                                            )
-                                        }
-                                    },
-                                    visualTransformation = if (loginPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = authFieldColors()
-                                )
-
-                                if (!displayedError.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    AuthFeedbackBanner(
-                                        text = displayedError,
-                                        isError = true
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(16.dp))
-
-                                AuthGradientButton(
-                                    text = "Zaloguj sie",
-                                    isBusy = isBusy,
-                                    enabled = !isBusy && loginIdentifier.isNotBlank() && loginPassword.isNotBlank(),
-                                    testTag = "login_submit_button",
-                                    onClick = { onLogin(loginIdentifier, loginPassword) }
-                                )
-                            }
-
-                            // "Nie masz konta? Popros o dostep juz teraz ->"
-                            Surface(
-                                onClick = {
-                                    localValidationError = null
-                                    onClearFeedback()
-                                    mode = AuthGateMode.REQUEST_ACCESS
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("open_access_request_button"),
-                                shape = RoundedCornerShape(18.dp),
-                                color = BravexoGlassFill,
-                                border = BorderStroke(
-                                    1.dp,
-                                    Brush.horizontalGradient(
-                                        listOf(BravexoBrandTeal.copy(alpha = 0.65f), BravexoAuroraViolet.copy(alpha = 0.55f))
-                                    )
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Nie masz konta?",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = BravexoTextSecondary
-                                        )
-                                        Text(
-                                            text = "Popros o dostep juz teraz",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = BravexoBrandTeal
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(BravexoBrandTeal.copy(alpha = 0.18f))
-                                            .border(0.9.dp, BravexoBrandTeal.copy(alpha = 0.7f), CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                            contentDescription = "Przejdz do wniosku o dostep",
-                                            tint = BravexoBrandTeal,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // One-time First-Run Admin Setup Card (vanishes permanently once Admin password is set)
-                            if (!hasConfiguredAdmin) {
-                                GlassCard(
+                                Column(
                                     modifier = Modifier.fillMaxWidth(),
-                                    cornerRadius = 18.dp,
-                                    borderColor = BravexoWarnAmber.copy(alpha = 0.65f),
-                                    contentPadding = 14.dp
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Box(
+                                        IconButton(
+                                            onClick = {
+                                                localValidationError = null
+                                                onClearFeedback()
+                                                mode = AuthGateMode.LOGIN
+                                            },
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(CircleShape)
-                                                .background(BravexoWarnAmber.copy(alpha = 0.18f))
-                                                .border(0.9.dp, BravexoWarnAmber.copy(alpha = 0.6f), CircleShape),
-                                            contentAlignment = Alignment.Center
+                                                .background(BravexoBgDeep.copy(alpha = 0.65f))
+                                                .border(0.8.dp, BravexoGlassBorder, CircleShape)
+                                                .testTag("auth_request_back_button")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.AdminPanelSettings,
-                                                contentDescription = null,
-                                                tint = BravexoWarnAmber,
-                                                modifier = Modifier.size(21.dp)
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = strings.authBackToLogin,
+                                                tint = BravexoTextPrimary,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Column {
                                             Text(
-                                                text = "Pierwsze uruchomienie: Konto Administratora",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
+                                                text = strings.authRequestTitle,
+                                                fontFamily = SpaceGroteskFamily,
+                                                fontSize = 19.sp,
+                                                fontWeight = FontWeight.ExtraBold,
                                                 color = BravexoTextPrimary
                                             )
                                             Text(
-                                                text = "Ustaw haslo dla konta admin (kontakt@bravexo.pl), aby aktywowac panel i zakladke Database.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontSize = 11.sp,
-                                                color = BravexoTextSecondary
+                                                text = strings.authRequestSubtitle,
+                                                style = MonoMetricSmall,
+                                                fontSize = 9.5.sp,
+                                                color = BravexoBrandTeal
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    OutlinedButton(
-                                        onClick = {
+
+                                    if (!displayedError.isNullOrBlank()) {
+                                        AuthErrorBanner(message = displayedError)
+                                    }
+
+                                    if (lastAccessRequestResult != null && lastAccessRequestResult.success) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .border(1.dp, BravexoBuyGreen.copy(alpha = 0.65f), RoundedCornerShape(14.dp)),
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = BravexoBuyGreenDim
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.CheckCircle,
+                                                        contentDescription = strings.authRequestSavedTitle,
+                                                        tint = BravexoBuyGreen,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                    Text(
+                                                        text = lastAccessRequestResult.message,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = BravexoTextPrimary,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+
+                                                if (!lastAccessRequestResult.emailDelivered) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            val subject = Uri.encode(
+                                                                "Bravexo Terminal - Access Request (${lastAccessRequestResult.requestedUsername})"
+                                                            )
+                                                            val body = Uri.encode(
+                                                                "Username: ${lastAccessRequestResult.requestedUsername}\n" +
+                                                                    "Email: ${lastAccessRequestResult.email}\n" +
+                                                                    "Note: ${lastAccessRequestResult.note.ifBlank { "-" }}"
+                                                            )
+                                                            val intent = Intent(
+                                                                Intent.ACTION_SENDTO,
+                                                                Uri.parse("mailto:${AccessRequestMailer.SUPPORT_EMAIL}?subject=$subject&body=$body")
+                                                            )
+                                                            runCatching { context.startActivity(intent) }
+                                                        },
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        border = BorderStroke(1.dp, BravexoBrandTeal),
+                                                        contentPadding = PaddingValues(vertical = 8.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Email,
+                                                            contentDescription = null,
+                                                            tint = BravexoBrandTeal,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = strings.authSendMailCopy,
+                                                            color = BravexoBrandTeal,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 12.sp
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    AuthTextField(
+                                        value = reqUsername,
+                                        onValueChange = {
+                                            reqUsername = it
                                             localValidationError = null
                                             onClearFeedback()
-                                            mode = AuthGateMode.ADMIN_SETUP
                                         },
+                                        label = strings.authRequestedUsername,
+                                        placeholder = "trader_sol",
+                                        leadingIcon = Icons.Rounded.Person,
+                                        keyboardType = KeyboardType.Ascii,
+                                        testTag = "auth_request_username_input"
+                                    )
+
+                                    AuthTextField(
+                                        value = reqEmail,
+                                        onValueChange = {
+                                            reqEmail = it
+                                            localValidationError = null
+                                            onClearFeedback()
+                                        },
+                                        label = strings.authEmailLabel,
+                                        placeholder = "you@email.com",
+                                        leadingIcon = Icons.Rounded.AlternateEmail,
+                                        keyboardType = KeyboardType.Email,
+                                        testTag = "auth_request_email_input"
+                                    )
+
+                                    AuthTextField(
+                                        value = reqNote,
+                                        onValueChange = { reqNote = it.take(400) },
+                                        label = strings.authNoteOptional,
+                                        placeholder = "...",
+                                        leadingIcon = Icons.Rounded.Email,
+                                        keyboardType = KeyboardType.Text,
+                                        singleLine = false,
+                                        testTag = "auth_request_note_input"
+                                    )
+
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("open_admin_setup_button"),
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, BravexoWarnAmber),
-                                        contentPadding = PaddingValues(vertical = 10.dp)
-                                    ) {
-                                        Text(
-                                            text = "Aktywuj konto Administratora",
-                                            color = BravexoWarnAmber,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    AuthGateMode.REQUEST_ACCESS -> {
-                        NeonGlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 24.dp,
-                            accentStart = BravexoBrandTeal,
-                            accentEnd = BravexoAuroraViolet,
-                            contentPadding = 18.dp
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        localValidationError = null
-                                        onClearFeedback()
-                                        mode = AuthGateMode.LOGIN
-                                    },
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(BravexoBgDeep.copy(alpha = 0.65f))
-                                        .border(0.8.dp, BravexoGlassBorder, CircleShape)
-                                        .testTag("back_to_login_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "Wroc do logowania",
-                                        tint = BravexoBrandTeal,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = "Popros o dostep",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = BravexoTextPrimary
-                                    )
-                                    Text(
-                                        text = "Wniosek zostanie wyslany na ${AccessRequestMailer.SUPPORT_EMAIL}",
-                                        style = MonoMetricSmall,
-                                        fontSize = 10.sp,
-                                        color = BravexoBrandTeal
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            OutlinedTextField(
-                                value = reqUsername,
-                                onValueChange = {
-                                    reqUsername = it
-                                    localValidationError = null
-                                    onClearFeedback()
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("request_username_input"),
-                                label = { Text("Proponowana nazwa konta") },
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Person, contentDescription = null, tint = BravexoBrandTeal)
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = authFieldColors()
-                            )
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            OutlinedTextField(
-                                value = reqEmail,
-                                onValueChange = {
-                                    reqEmail = it
-                                    localValidationError = null
-                                    onClearFeedback()
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("request_email_input"),
-                                label = { Text("Adres email") },
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.AlternateEmail, contentDescription = null, tint = BravexoBrandBlue)
-                                },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = authFieldColors()
-                            )
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            OutlinedTextField(
-                                value = reqNote,
-                                onValueChange = { reqNote = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("request_note_input"),
-                                label = { Text("Krotka notatka (opcjonalnie)") },
-                                minLines = 2,
-                                maxLines = 3,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = authFieldColors()
-                            )
-
-                            if (!displayedError.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                AuthFeedbackBanner(text = displayedError, isError = true)
-                            }
-
-                            if (lastAccessRequestResult != null) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                AuthFeedbackBanner(
-                                    text = lastAccessRequestResult.message,
-                                    isError = false
-                                )
-                                if (!lastAccessRequestResult.deliveredAutomatically) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    OutlinedButton(
-                                        onClick = {
-                                            val subject = "Bravexo Terminal - Prosba o dostep ($reqUsername)"
-                                            val body = "Nazwa konta: $reqUsername\nEmail: $reqEmail\nNotatka: ${reqNote.ifBlank { "Brak" }}"
-                                            val intent = Intent(Intent.ACTION_SENDTO).apply {
-                                                data = Uri.parse("mailto:")
-                                                putExtra(Intent.EXTRA_EMAIL, arrayOf(AccessRequestMailer.SUPPORT_EMAIL))
-                                                putExtra(Intent.EXTRA_SUBJECT, subject)
-                                                putExtra(Intent.EXTRA_TEXT, body)
+                                            .height(52.dp)
+                                            .clip(RoundedCornerShape(15.dp))
+                                            .background(
+                                                Brush.horizontalGradient(listOf(BravexoBrandBlue, BravexoAuroraViolet))
+                                            )
+                                            .clickable(enabled = !isBusy) {
+                                                if (reqUsername.isBlank() || reqEmail.isBlank()) {
+                                                    localValidationError = "${strings.authRequestedUsername} + ${strings.authEmailLabel}"
+                                                } else {
+                                                    localValidationError = null
+                                                    onSubmitAccessRequest(reqUsername, reqEmail, reqNote)
+                                                }
                                             }
-                                            runCatching { context.startActivity(Intent.createChooser(intent, "Wyslij wniosek email")) }
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, BravexoBrandTeal)
+                                            .testTag("auth_request_submit_button"),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Rounded.Email, contentDescription = null, tint = BravexoBrandTeal, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Otworz aplikacje pocztowa", color = BravexoBrandTeal, fontSize = 12.sp)
+                                        if (isBusy) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                color = BravexoTextPrimary,
+                                                strokeWidth = 2.4.dp
+                                            )
+                                        } else {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                                    contentDescription = null,
+                                                    tint = BravexoTextPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = strings.authSubmitRequest,
+                                                    fontFamily = SpaceGroteskFamily,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = BravexoTextPrimary
+                                                )
+                                            }
+                                        }
                                     }
-                                }
-                            }
 
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            AuthGradientButton(
-                                text = "Wyslij wniosek o dostep",
-                                isBusy = isBusy,
-                                enabled = !isBusy && reqUsername.isNotBlank() && reqEmail.isNotBlank(),
-                                testTag = "submit_access_request_button",
-                                leadingIcon = Icons.Rounded.Send,
-                                onClick = { onSubmitAccessRequest(reqUsername, reqEmail, reqNote) }
-                            )
-                        }
-                    }
-
-                    AuthGateMode.ADMIN_SETUP -> {
-                        NeonGlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 24.dp,
-                            accentStart = BravexoWarnAmber,
-                            accentEnd = BravexoBrandTeal,
-                            contentPadding = 18.dp
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        localValidationError = null
-                                        onClearFeedback()
-                                        mode = AuthGateMode.LOGIN
-                                    },
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(BravexoBgDeep.copy(alpha = 0.65f))
-                                        .border(0.8.dp, BravexoGlassBorder, CircleShape)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "Wroc",
-                                        tint = BravexoWarnAmber,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = "Konfiguracja Administratora",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = BravexoTextPrimary
-                                    )
-                                    Text(
-                                        text = "Jednorazowe ustawienie hasla dla roli ADMIN",
-                                        style = MonoMetricSmall,
-                                        fontSize = 10.sp,
-                                        color = BravexoWarnAmber
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            OutlinedTextField(
-                                value = adminUsername,
-                                onValueChange = { adminUsername = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("admin_setup_username"),
-                                label = { Text("Nazwa konta Administratora") },
-                                singleLine = true,
-                                leadingIcon = { Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = BravexoWarnAmber) },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = authFieldColors()
-                            )
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            OutlinedTextField(
-                                value = adminEmail,
-                                onValueChange = { adminEmail = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("admin_setup_email"),
-                                label = { Text("Email Administratora") },
-                                singleLine = true,
-                                leadingIcon = { Icon(Icons.Rounded.AlternateEmail, contentDescription = null, tint = BravexoBrandBlue) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = authFieldColors()
-                            )
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            OutlinedTextField(
-                                value = adminPassword,
-                                onValueChange = {
-                                    adminPassword = it
-                                    localValidationError = null
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("admin_setup_password"),
-                                label = { Text("Haslo (min. 8 znakow)") },
-                                singleLine = true,
-                                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = BravexoBrandTeal) },
-                                trailingIcon = {
-                                    IconButton(onClick = { adminPasswordVisible = !adminPasswordVisible }) {
-                                        Icon(
-                                            imageVector = if (adminPasswordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = "Pokaz haslo",
-                                            tint = BravexoTextSecondary
+                                    // Show user's own global request status if already submitted
+                                    if (myAccessRequests.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = strings.authMyRequestsTitle.uppercase(),
+                                            style = MonoMetricSmall,
+                                            fontSize = 9.5.sp,
+                                            color = BravexoTextMuted,
+                                            fontWeight = FontWeight.Bold
                                         )
-                                    }
-                                },
-                                visualTransformation = if (adminPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = authFieldColors()
-                            )
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            OutlinedTextField(
-                                value = adminConfirmPassword,
-                                onValueChange = {
-                                    adminConfirmPassword = it
-                                    localValidationError = null
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("admin_setup_confirm_password"),
-                                label = { Text("Powtorz haslo") },
-                                singleLine = true,
-                                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = BravexoBrandTeal) },
-                                visualTransformation = if (adminPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = authFieldColors()
-                            )
-
-                            if (!displayedError.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                AuthFeedbackBanner(text = displayedError, isError = true)
-                            }
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            AuthGradientButton(
-                                text = "Utworz konto Administratora",
-                                isBusy = isBusy,
-                                enabled = !isBusy && adminUsername.isNotBlank() && adminEmail.isNotBlank() && adminPassword.isNotBlank(),
-                                testTag = "claim_admin_submit_button",
-                                onClick = {
-                                    if (adminPassword != adminConfirmPassword) {
-                                        localValidationError = "Hasla nie sa identyczne"
-                                    } else {
-                                        localValidationError = null
-                                        onClaimAdmin(adminUsername, adminEmail, adminPassword)
+                                        myAccessRequests.take(3).forEach { req ->
+                                            val stColor = when (req.status) {
+                                                "APPROVED" -> BravexoBuyGreen
+                                                "REJECTED" -> BravexoSellRose
+                                                else -> BravexoWarnAmber
+                                            }
+                                            val localizedStatus = when (req.status) {
+                                                "APPROVED" -> strings.authStatusApproved
+                                                "REJECTED" -> strings.authStatusRejected
+                                                else -> strings.authStatusPending
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(BravexoBgDeep.copy(alpha = 0.6f))
+                                                    .border(0.7.dp, stColor.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = req.requestedUsername,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = BravexoTextPrimary
+                                                    )
+                                                    Text(
+                                                        text = req.deliveryStatus.ifBlank { req.email },
+                                                        style = MonoMetricSmall,
+                                                        fontSize = 9.sp,
+                                                        color = BravexoTextMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Text(
+                                                    text = localizedStatus,
+                                                    style = MonoMetricSmall,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = stColor
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                            )
+                            }
                         }
                     }
+                }
+            }
+
+            // Guest Preview Mode Entry (available on both Step 1 & Step 2 — read-only preview)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(
+                        width = 0.9.dp,
+                        color = BravexoGlassBorder,
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .clickable(enabled = !isBusy && !googleSignInLoading) {
+                        onEnterGuestPreview()
+                    }
+                    .testTag("auth_guest_preview_button"),
+                shape = RoundedCornerShape(16.dp),
+                color = BravexoGlassFill
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(BravexoWarnAmber.copy(alpha = 0.14f))
+                            .border(0.8.dp, BravexoWarnAmber.copy(alpha = 0.5f), RoundedCornerShape(11.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RemoveRedEye,
+                            contentDescription = strings.guestEnterButton,
+                            tint = BravexoWarnAmber,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.guestEnterButton,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = BravexoTextPrimary
+                        )
+                        Text(
+                            text = strings.guestEnterSublabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = BravexoTextSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = BravexoWarnAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -758,103 +968,93 @@ fun AuthGateScreen(
 }
 
 @Composable
-private fun AuthFeedbackBanner(
-    text: String,
-    isError: Boolean
-) {
-    val accent = if (isError) BravexoSellRose else BravexoBuyGreen
-    val bg = if (isError) BravexoSellRoseDim else BravexoBuyGreenDim
+private fun AuthErrorBanner(message: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .border(0.9.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .background(BravexoSellRoseDim)
+            .border(0.9.dp, BravexoSellRose.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
-            imageVector = if (isError) Icons.Rounded.WarningAmber else Icons.Rounded.CheckCircle,
-            contentDescription = null,
-            tint = accent,
+            imageVector = Icons.Rounded.WarningAmber,
+            contentDescription = "Blad",
+            tint = BravexoSellRose,
             modifier = Modifier.size(18.dp)
         )
-        Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = text,
+            text = message,
             style = MaterialTheme.typography.bodySmall,
-            color = BravexoTextPrimary,
-            fontSize = 11.5.sp
+            color = BravexoTextPrimary
         )
     }
 }
 
 @Composable
-private fun AuthGradientButton(
-    text: String,
-    isBusy: Boolean,
-    enabled: Boolean,
-    testTag: String,
-    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    onClick: () -> Unit
+private fun AuthTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    keyboardType: KeyboardType,
+    isPassword: Boolean = false,
+    passwordVisible: Boolean = false,
+    onTogglePasswordVisibility: (() -> Unit)? = null,
+    singleLine: Boolean = true,
+    testTag: String
 ) {
-    val brush = if (enabled) {
-        Brush.horizontalGradient(listOf(BravexoBrandBlue, BravexoBrandTeal))
-    } else {
-        Brush.horizontalGradient(listOf(BravexoMidnight, BravexoMidnight))
-    }
-
-    Box(
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(15.dp))
-            .background(brush)
-            .border(
-                width = if (enabled) 1.dp else 0.7.dp,
-                color = if (enabled) Color.White.copy(alpha = 0.25f) else BravexoGlassBorder,
-                shape = RoundedCornerShape(15.dp)
-            )
-            .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag),
-        contentAlignment = Alignment.Center
-    ) {
-        if (isBusy) {
-            CircularProgressIndicator(
-                color = BravexoBgDeep,
-                strokeWidth = 2.4.dp,
-                modifier = Modifier.size(22.dp)
+        label = { Text(label, fontSize = 12.sp) },
+        placeholder = { Text(placeholder, color = BravexoMist.copy(alpha = 0.7f), fontSize = 13.sp) },
+        leadingIcon = {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = BravexoBrandTeal,
+                modifier = Modifier.size(19.dp)
             )
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (leadingIcon != null) {
+        },
+        trailingIcon = if (isPassword && onTogglePasswordVisibility != null) {
+            {
+                val strings = LocalAppStrings.current
+                IconButton(onClick = onTogglePasswordVisibility) {
                     Icon(
-                        imageVector = leadingIcon,
-                        contentDescription = null,
-                        tint = if (enabled) BravexoBgDeep else BravexoTextMuted,
-                        modifier = Modifier.size(17.dp)
+                        imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (passwordVisible) strings.authHidePassword else strings.authShowPassword,
+                        tint = BravexoTextSecondary,
+                        modifier = Modifier.size(19.dp)
                     )
-                    Spacer(modifier = Modifier.width(7.dp))
                 }
-                Text(
-                    text = text,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
-                    color = if (enabled) BravexoBgDeep else BravexoTextMuted
-                )
             }
-        }
-    }
+        } else null,
+        visualTransformation = if (isPassword && !passwordVisible) {
+            PasswordVisualTransformation()
+        } else {
+            VisualTransformation.None
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        singleLine = singleLine,
+        minLines = if (singleLine) 1 else 2,
+        maxLines = if (singleLine) 1 else 3,
+        textStyle = TextStyle(color = BravexoTextPrimary, fontSize = 14.sp),
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = BravexoBrandTeal,
+            unfocusedBorderColor = BravexoGlassBorder,
+            focusedContainerColor = BravexoGlassFill,
+            unfocusedContainerColor = BravexoMidnight.copy(alpha = 0.75f),
+            focusedLabelColor = BravexoBrandTeal,
+            unfocusedLabelColor = BravexoTextSecondary,
+            cursorColor = BravexoBrandTeal
+        )
+    )
 }
-
-@Composable
-private fun authFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = BravexoBrandTeal,
-    unfocusedBorderColor = BravexoGlassBorder,
-    focusedContainerColor = BravexoBgDeep.copy(alpha = 0.85f),
-    unfocusedContainerColor = BravexoBgDeep.copy(alpha = 0.72f),
-    focusedTextColor = BravexoTextPrimary,
-    unfocusedTextColor = BravexoTextPrimary,
-    focusedLabelColor = BravexoIceLight,
-    unfocusedLabelColor = BravexoTextSecondary
-)
