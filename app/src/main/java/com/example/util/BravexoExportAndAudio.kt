@@ -217,55 +217,79 @@ object BravexoExportUtils {
         val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
                 cx, cy, radius * 1.45f,
-                intArrayOf(Color.parseColor("#6638BDF8"), Color.parseColor("#221D4ED8"), Color.TRANSPARENT),
+                intArrayOf(Color.parseColor("#5563AAEC"), Color.parseColor("#221D4ED8"), Color.TRANSPARENT),
                 floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawCircle(cx, cy, radius * 1.45f, haloPaint)
 
-        val outerPath = Path()
-        val steps = 90
-        for (i in 0..steps) {
-            val theta = (i.toFloat() / steps) * (2f * PI).toFloat()
-            val r = radius * (1f + 0.14f * sin(3f * theta + phase) + 0.07f * cos(5f * theta - phase))
-            val x = cx + r * cos(theta)
-            val y = cy + r * sin(theta)
-            if (i == 0) outerPath.moveTo(x, y) else outerPath.lineTo(x, y)
-        }
-        outerPath.close()
+        // Exact official bravexo.pl 32x32 viewBox mapped onto radius
+        val scale = (radius * 2f) / 26f
+        fun px(vx: Float) = cx + (vx - 16f) * scale
+        fun py(vy: Float) = cy + (vy - 16f) * scale
 
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 1. Official split white-silver arms: (6,6)->(11.4,11.4) & (20.6,20.6)->(26,26)
+        val armPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.9f * scale
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#F1F5F9")
+        }
+        canvas.drawLine(px(6f), py(6f), px(11.4f), py(11.4f), armPaint)
+        canvas.drawLine(px(20.6f), py(20.6f), px(26f), py(26f), armPaint)
+
+        // 2. Official sweeping cyan-teal gradient slash: (6,26)->(26,6)
+        val slashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4.1f * scale
+            strokeCap = Paint.Cap.ROUND
             shader = LinearGradient(
-                cx - radius, cy - radius, cx + radius, cy + radius,
-                intArrayOf(Color.parseColor("#071430"), Color.parseColor("#1D4ED8"), Color.parseColor("#38BDF8")),
-                floatArrayOf(0f, 0.55f, 1f),
+                px(5f), py(27f), px(27f), py(5f),
+                intArrayOf(
+                    Color.parseColor("#63AAEC"),
+                    Color.parseColor("#6FD4D5"),
+                    Color.parseColor("#B2D9DF"),
+                    Color.parseColor("#6FD4D5")
+                ),
+                floatArrayOf(0f, 0.48f, 0.82f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawPath(outerPath, bodyPaint)
+        canvas.drawLine(px(6f), py(26f), px(26f), py(6f), slashPaint)
 
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 3. Official luminous apex orb at (26,6)
+        val ax = px(26f)
+        val ay = py(6f)
+        val apexHaloFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#406FD4D5")
+        }
+        val apexHaloStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = radius * 0.09f
-            color = Color.parseColor("#7DD3FC")
+            strokeWidth = 0.55f * scale
+            color = Color.parseColor("#80B2D9DF")
         }
-        canvas.drawPath(outerPath, strokePaint)
+        canvas.drawCircle(ax, ay, 3.8f * scale, apexHaloFill)
+        canvas.drawCircle(ax, ay, 3.8f * scale, apexHaloStroke)
 
-        val innerPath = Path()
-        for (i in 0..steps) {
-            val theta = (i.toFloat() / steps) * (2f * PI).toFloat()
-            val r = radius * 0.54f * (1f + 0.12f * sin(4f * theta - phase) + 0.07f * cos(2f * theta + phase))
-            val x = cx + r * cos(theta)
-            val y = cy + r * sin(theta)
-            if (i == 0) innerPath.moveTo(x, y) else innerPath.lineTo(x, y)
+        val apexCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                px(25.4f), py(5.3f), 2.6f * scale,
+                intArrayOf(
+                    Color.parseColor("#F5FFFFFF"),
+                    Color.parseColor("#F56FD4D5"),
+                    Color.parseColor("#EB63AAEC")
+                ),
+                floatArrayOf(0f, 0.46f, 1f),
+                Shader.TileMode.CLAMP
+            )
         }
-        innerPath.close()
-        val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#990F2B66")
+        canvas.drawCircle(ax, ay, 2.0f * scale, apexCorePaint)
+
+        val specPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#EBFFFFFF")
         }
-        canvas.drawPath(innerPath, innerPaint)
-        canvas.drawPath(innerPath, Paint(strokePaint).apply { strokeWidth = radius * 0.045f })
+        canvas.drawCircle(px(25.35f), py(5.35f), 0.65f * scale, specPaint)
     }
 
     suspend fun saveBitmapToGallery(context: Context, bitmap: Bitmap, filename: String): Boolean =

@@ -36,6 +36,9 @@ interface PositionDao {
     @Query("SELECT * FROM positions WHERE mint = :mint LIMIT 1")
     suspend fun getPosition(mint: String): PositionEntity?
 
+    @Query("SELECT mint FROM positions WHERE tokenAmount > 0.0")
+    suspend fun getOpenPositionMints(): List<String>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPosition(position: PositionEntity)
 

@@ -107,7 +107,7 @@ class BravexoRepository(
     val newPairs: Flow<List<TokenEntity>> = tokenDao.observeNewPairs(180)
     val almostBonded: Flow<List<TokenEntity>> = tokenDao.observeAlmostBonded(180)
     val migratedTokens: Flow<List<TokenEntity>> = tokenDao.observeMigrated(180)
-    val recentTokens: Flow<List<TokenEntity>> = tokenDao.observeRecentTokens(350)
+    val recentTokens: Flow<List<TokenEntity>> = tokenDao.observeRecentTokens(500)
 
     fun observeToken(mint: String): Flow<TokenEntity?> = tokenDao.observeByMint(mint)
     fun observeFillsForMint(mint: String): Flow<List<TradeFillEntity>> = tradeFillDao.observeFillsForMint(mint)
@@ -156,22 +156,26 @@ class BravexoRepository(
     fun startServices() {
         scope.launch {
             ensureDefaultsExist()
+            tokenDao.deleteNamelessTokens()
             // Fetch live SOL/USD immediately
             apiClient.fetchSolPriceUsd()?.let { _solPriceUsd.value = it }
             // Start live PumpPortal WS
             wsClient.start()
             // Start event collector
             launch { collectPumpPortalEvents() }
-            // Periodic SOL price updater (every 30s)
+            // Periodic SOL price + active/positions live DEX quote updater (every 18s)
             launch {
                 while (isActive) {
-                    delay(30_000L)
-                    apiClient.fetchSolPriceUsd()?.let { _solPriceUsd.value = it }
+                    delay(18_000L)
+                    if (!_isPaused.value) {
+                        apiClient.fetchSolPriceUsd()?.let { _solPriceUsd.value = it }
+                        refreshTrackedMintsLive()
+                    }
                 }
             }
-            // Initial background deep index sync for real live + OG archival tokens
+            // Initial background deep index sync for real live + migrated + OG archival tokens
             launch { syncDeepIndex(manual = false) }
-            // Background metadata image resolver for newly arriving WS tokens
+            // Background metadata & image self-healing worker
             launch { runMetadataResolverLoop() }
         }
     }
@@ -202,57 +206,40 @@ class BravexoRepository(
         if (!syncMutex.tryLock()) return
         try {
             _isDeepSyncing.value = true
-            _lastSyncStatus.value = "Indeksowanie Pump.fun + OG..."
+            _lastSyncStatus.value = "Indeksowanie Pump.fun + Migrated + OG..."
             val solUsd = apiClient.fetchSolPriceUsd()?.also { _solPriceUsd.value = it } ?: _solPriceUsd.value
 
-            val collected = linkedMapOf<String, TokenEntity>()
+            val discovered = apiClient.fetchLiveAndArchivalDiscovery(solUsd)
 
-            // 1. DexScreener real OG 6m-10m+ Pump.fun coins + live graduated Solana PumpSwap/Raydium pairs
-            apiClient.fetchDexScreenerPumpDiscovery(solUsd).forEach { collected[it.mint] = it }
-
-            // 2. Pump.fun API live active, high MCap, fresh, and oldest OG coins
-            val pumpFeeds = listOf(
-                Triple("last_trade_timestamp", "DESC", 50),
-                Triple("market_cap", "DESC", 50),
-                Triple("created_timestamp", "DESC", 50),
-                Triple("created_timestamp", "ASC", 50) // Oldest OG tokens!
-            )
-            for ((sort, order, limit) in pumpFeeds) {
-                val batch = apiClient.fetchPumpFunCoins(sort = sort, order = order, limit = limit, solPriceUsd = solUsd)
-                batch.forEach { incoming ->
-                    val existing = collected[incoming.mint]
-                    if (existing == null || (incoming.imageUri.isNotBlank() && existing.imageUri.isBlank())) {
-                        collected[incoming.mint] = incoming
-                    }
-                }
-            }
-
-            if (collected.isNotEmpty()) {
-                val entities = collected.values.toList()
-                // Preserve accumulated volume/trade counts for existing tokens where appropriate
-                val merged = entities.map { fresh ->
+            if (discovered.isNotEmpty()) {
+                val merged = discovered.map { fresh ->
                     val old = tokenDao.getByMint(fresh.mint)
                     if (old != null) {
                         fresh.copy(
+                            name = if (!apiClient.isPlaceholderName(fresh.name, fresh.mint)) fresh.name else old.name,
+                            symbol = if (!apiClient.isPlaceholderName(fresh.symbol, fresh.mint)) fresh.symbol else old.symbol,
                             imageUri = fresh.imageUri.ifBlank { old.imageUri },
+                            poolAddress = fresh.poolAddress.ifBlank { old.poolAddress },
+                            creator = fresh.creator.ifBlank { old.creator },
                             volumeSol = maxOf(fresh.volumeSol, old.volumeSol),
+                            volume24hUsd = maxOf(fresh.volume24hUsd, old.volume24hUsd),
                             buyCount = maxOf(fresh.buyCount, old.buyCount),
                             sellCount = maxOf(fresh.sellCount, old.sellCount),
-                            createdAtMillis = minOf(fresh.createdAtMillis, old.createdAtMillis)
+                            createdAtMillis = minOf(fresh.createdAtMillis, old.createdAtMillis),
+                            isMigrated = fresh.isMigrated || old.isMigrated,
+                            bondingCurveProgress = if (fresh.isMigrated || old.isMigrated) 100.0 else maxOf(fresh.bondingCurveProgress, old.bondingCurveProgress)
                         )
                     } else fresh
                 }
                 tokenDao.upsertAll(merged)
 
-                // Subscribe WS to top active & almost-bonded mints for real-time updates
                 val hotMints = merged
                     .sortedByDescending { it.lastTradeAtMillis }
-                    .take(30)
+                    .take(35)
                     .map { it.mint }
                 wsClient.subscribeTokenTrades(hotMints)
 
-                // Update live callouts & scan for breakout / graduation signals
-                for (token in merged.take(25)) {
+                for (token in merged.take(30)) {
                     calloutDao.updateLiveMcapForMint(
                         mint = token.mint,
                         liveMcapUsd = token.marketCapUsd,
@@ -262,12 +249,12 @@ class BravexoRepository(
                     evaluateAutoCallout(token)
                 }
 
-                _lastSyncStatus.value = "Zindeksowano ${merged.size} tokenow"
+                _lastSyncStatus.value = "Zindeksowano ${merged.size} realnych tokenow"
                 if (manual) {
                     logAction(
                         type = "SYNC",
                         title = "Sync Deep Index zakonczony",
-                        details = "Pobrano i zapisano ${merged.size} realnych tokenow (OG + Live) w SQLite."
+                        details = "Pobrano i zapisano ${merged.size} realnych tokenow (Live + Migrated + OG) w SQLite."
                     )
                 }
             } else {
@@ -422,11 +409,48 @@ class BravexoRepository(
 
                 is PumpPortalEvent.Migration -> {
                     tokenDao.markMigrated(event.mint, event.pool, event.timestampMillis)
-                    val token = tokenDao.getByMint(event.mint) ?: apiClient.fetchSinglePumpCoin(event.mint, solUsd)?.also {
-                        tokenDao.upsert(it.copy(isMigrated = true, bondingCurveProgress = 100.0))
-                    }
-                    if (token != null) {
-                        evaluateAutoCallout(token.copy(isMigrated = true, bondingCurveProgress = 100.0), forcedCategory = "MIGRATED")
+                    scope.launch {
+                        var token = tokenDao.getByMint(event.mint)
+                        val needsFetch = token == null ||
+                            token.imageUri.isBlank() ||
+                            apiClient.isPlaceholderName(token.name, event.mint) ||
+                            apiClient.isPlaceholderName(token.symbol, event.mint)
+                        if (needsFetch) {
+                            var fetched = apiClient.fetchSingleToken(event.mint, _solPriceUsd.value)
+                            if (fetched == null || fetched.imageUri.isBlank()) {
+                                // Brand-new PumpSwap migration may take a few seconds to index on Jupiter/DexScreener
+                                delay(4_500L)
+                                fetched = apiClient.fetchSingleToken(event.mint, _solPriceUsd.value) ?: fetched
+                            }
+                            if (fetched != null && fetched.name.isNotBlank() && fetched.symbol.isNotBlank()) {
+                                val merged = if (token != null) {
+                                    token.copy(
+                                        name = if (!apiClient.isPlaceholderName(fetched.name, event.mint)) fetched.name else token.name,
+                                        symbol = if (!apiClient.isPlaceholderName(fetched.symbol, event.mint)) fetched.symbol else token.symbol,
+                                        imageUri = fetched.imageUri.ifBlank { token.imageUri },
+                                        poolAddress = event.pool.ifBlank { fetched.poolAddress.ifBlank { token.poolAddress } },
+                                        marketCapSol = if (fetched.marketCapSol > 0.0) fetched.marketCapSol else token.marketCapSol,
+                                        marketCapUsd = if (fetched.marketCapUsd > 0.0) fetched.marketCapUsd else token.marketCapUsd,
+                                        priceSol = if (fetched.priceSol > 0.0) fetched.priceSol else token.priceSol,
+                                        isMigrated = true,
+                                        bondingCurveProgress = 100.0,
+                                        lastTradeAtMillis = event.timestampMillis
+                                    )
+                                } else {
+                                    fetched.copy(
+                                        isMigrated = true,
+                                        bondingCurveProgress = 100.0,
+                                        poolAddress = event.pool.ifBlank { fetched.poolAddress },
+                                        lastTradeAtMillis = event.timestampMillis
+                                    )
+                                }
+                                tokenDao.upsert(merged)
+                                token = merged
+                            }
+                        }
+                        if (token != null && token.name.isNotBlank() && token.symbol.isNotBlank()) {
+                            evaluateAutoCallout(token.copy(isMigrated = true, bondingCurveProgress = 100.0), forcedCategory = "MIGRATED")
+                        }
                     }
                 }
             }
@@ -485,27 +509,38 @@ class BravexoRepository(
 
         withContext(Dispatchers.IO) {
             try {
-                // Ensure latest token metadata is present
-                val existing = tokenDao.getByMint(mint)
-                if (existing == null || existing.imageUri.isBlank()) {
-                    apiClient.fetchSinglePumpCoin(mint, _solPriceUsd.value)?.let { fetched ->
+                // Ensure latest real token metadata, pool address, name, and image are present
+                var currentToken = tokenDao.getByMint(mint)
+                if (currentToken == null || currentToken.imageUri.isBlank() || currentToken.poolAddress.isBlank() || apiClient.isPlaceholderName(currentToken.name, mint)) {
+                    apiClient.fetchSingleToken(mint, _solPriceUsd.value)?.let { fetched ->
+                        val existing = currentToken
                         val merged = if (existing != null) {
                             existing.copy(
+                                name = if (!apiClient.isPlaceholderName(fetched.name, mint)) fetched.name else existing.name,
+                                symbol = if (!apiClient.isPlaceholderName(fetched.symbol, mint)) fetched.symbol else existing.symbol,
                                 imageUri = fetched.imageUri.ifBlank { existing.imageUri },
+                                poolAddress = fetched.poolAddress.ifBlank { existing.poolAddress },
                                 description = fetched.description.ifBlank { existing.description },
                                 marketCapSol = if (fetched.marketCapSol > 0.0) fetched.marketCapSol else existing.marketCapSol,
                                 marketCapUsd = if (fetched.marketCapUsd > 0.0) fetched.marketCapUsd else existing.marketCapUsd,
-                                priceSol = if (fetched.priceSol > 0.0) fetched.priceSol else existing.priceSol
+                                priceSol = if (fetched.priceSol > 0.0) fetched.priceSol else existing.priceSol,
+                                isMigrated = existing.isMigrated || fetched.isMigrated,
+                                bondingCurveProgress = if (existing.isMigrated || fetched.isMigrated) 100.0 else maxOf(existing.bondingCurveProgress, fetched.bondingCurveProgress)
                             )
                         } else fetched
                         tokenDao.upsert(merged)
+                        currentToken = merged
                     }
                 }
 
-                // Fetch real historical OHLCV candles
-                val historicalCandles = apiClient.fetchHistoricalCandles(mint, timeframe, _solPriceUsd.value)
-                // Fetch real recent on-chain trades for tape + risk/momentum analyzer
-                val remoteTrades = apiClient.fetchRecentPumpTrades(mint, _solPriceUsd.value)
+                // Fetch real historical OHLCV candles + real on-chain pool trades
+                val (historicalCandles, remoteTrades) = apiClient.fetchHistoricalCandles(
+                    mint = mint,
+                    knownPoolAddress = currentToken?.poolAddress.orEmpty(),
+                    timeframe = timeframe,
+                    solPriceUsd = _solPriceUsd.value
+                )
+
                 val list = liveMarketTradesByMint.computeIfAbsent(mint) { mutableListOf() }
                 synchronized(list) {
                     val existingSigs = list.map { it.signature }.toHashSet()
@@ -527,7 +562,6 @@ class BravexoRepository(
 
                 if (activeAnalyzerMint == mint) {
                     _activeMintCandles.value = historicalCandles
-                    // Merge any newer live WS trades into the tail of historical candles
                     val tailTrades = synchronized(list) { list.toList() }
                     val lastCandleTs = historicalCandles.lastOrNull()?.timestampSec ?: 0L
                     tailTrades.filter { (it.timestampMillis / 1000L) >= lastCandleTs }.forEach {
@@ -661,12 +695,13 @@ class BravexoRepository(
 
     private suspend fun runMetadataResolverLoop() {
         while (true) {
-            delay(4_000L)
+            delay(5_000L)
             try {
-                val missing = tokenDao.getTokensMissingImage(8)
-                for (tok in missing) {
+                // 1. Resolve IPFS metadata JSON for brand-new PumpPortal WS launches
+                val missingIpfs = tokenDao.getTokensMissingImage(8)
+                for (tok in missingIpfs) {
                     val meta = apiClient.resolveMetadataUri(tok.metadataUri)
-                    if (meta != null) {
+                    if (meta != null && meta.imageUri.isNotBlank()) {
                         tokenDao.updateMetadata(
                             mint = tok.mint,
                             imageUri = meta.imageUri,
@@ -677,9 +712,78 @@ class BravexoRepository(
                         )
                     }
                 }
+
+                // 2. Self-healing batch enrichment via Jupiter v2 for any migrated/bonding token lacking image or real name
+                val incomplete = tokenDao.getTokensNeedingEnrichment(20)
+                if (incomplete.isNotEmpty()) {
+                    val mints = incomplete.map { it.mint }
+                    val enriched = apiClient.fetchJupiterTokensByMints(mints, _solPriceUsd.value)
+                    for (fresh in enriched) {
+                        val old = tokenDao.getByMint(fresh.mint) ?: continue
+                        val updated = old.copy(
+                            name = if (!apiClient.isPlaceholderName(fresh.name, fresh.mint)) fresh.name else old.name,
+                            symbol = if (!apiClient.isPlaceholderName(fresh.symbol, fresh.mint)) fresh.symbol else old.symbol,
+                            imageUri = fresh.imageUri.ifBlank { old.imageUri },
+                            poolAddress = fresh.poolAddress.ifBlank { old.poolAddress },
+                            creator = fresh.creator.ifBlank { old.creator },
+                            marketCapUsd = if (fresh.marketCapUsd > 0.0) fresh.marketCapUsd else old.marketCapUsd,
+                            marketCapSol = if (fresh.marketCapSol > 0.0) fresh.marketCapSol else old.marketCapSol,
+                            priceSol = if (fresh.priceSol > 0.0) fresh.priceSol else old.priceSol,
+                            isMigrated = old.isMigrated || fresh.isMigrated,
+                            bondingCurveProgress = if (old.isMigrated || fresh.isMigrated) 100.0 else maxOf(old.bondingCurveProgress, fresh.bondingCurveProgress)
+                        )
+                        tokenDao.upsert(updated)
+                        if (updated.imageUri.isNotBlank()) {
+                            calloutDao.updateLiveMcapForMint(
+                                mint = updated.mint,
+                                liveMcapUsd = updated.marketCapUsd,
+                                imageUri = updated.imageUri,
+                                timestamp = System.currentTimeMillis()
+                            )
+                        }
+                    }
+                }
             } catch (_: Exception) {
                 // Continue gracefully
             }
+        }
+    }
+
+    private suspend fun refreshTrackedMintsLive() {
+        try {
+            val tracked = buildSet {
+                activeAnalyzerMint?.let { add(it) }
+                addAll(positionDao.getOpenPositionMints())
+            }
+            if (tracked.isEmpty()) return
+            val freshList = apiClient.fetchJupiterTokensByMints(tracked.toList(), _solPriceUsd.value)
+            val now = System.currentTimeMillis()
+            for (fresh in freshList) {
+                val old = tokenDao.getByMint(fresh.mint) ?: continue
+                val updated = old.copy(
+                    name = if (!apiClient.isPlaceholderName(fresh.name, fresh.mint)) fresh.name else old.name,
+                    symbol = if (!apiClient.isPlaceholderName(fresh.symbol, fresh.mint)) fresh.symbol else old.symbol,
+                    imageUri = fresh.imageUri.ifBlank { old.imageUri },
+                    poolAddress = fresh.poolAddress.ifBlank { old.poolAddress },
+                    marketCapUsd = if (fresh.marketCapUsd > 0.0) fresh.marketCapUsd else old.marketCapUsd,
+                    marketCapSol = if (fresh.marketCapSol > 0.0) fresh.marketCapSol else old.marketCapSol,
+                    priceSol = if (fresh.priceSol > 0.0) fresh.priceSol else old.priceSol,
+                    volumeSol = maxOf(old.volumeSol, fresh.volumeSol),
+                    volume24hUsd = maxOf(old.volume24hUsd, fresh.volume24hUsd),
+                    isMigrated = old.isMigrated || fresh.isMigrated,
+                    bondingCurveProgress = if (old.isMigrated || fresh.isMigrated) 100.0 else maxOf(old.bondingCurveProgress, fresh.bondingCurveProgress),
+                    lastTradeAtMillis = now
+                )
+                tokenDao.upsert(updated)
+                calloutDao.updateLiveMcapForMint(
+                    mint = updated.mint,
+                    liveMcapUsd = updated.marketCapUsd,
+                    imageUri = updated.imageUri,
+                    timestamp = now
+                )
+            }
+        } catch (_: Exception) {
+            // Keep existing values if network hiccups
         }
     }
 

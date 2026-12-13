@@ -1,29 +1,31 @@
 package com.example.data.remote
 
 /**
- * Resolves Pump.fun, IPFS, Pinata, Cloudflare, and Arweave URIs to fast, reliable HTTPS image URLs
- * with ordered fallback gateways so real Pump.fun token avatars load cleanly.
+ * Resolves Pump.fun, Jupiter CDN, GeckoTerminal CDN, DexScreener CDN, IPFS, Pinata, and Arweave URIs
+ * into fast, reliable HTTPS image URLs with ordered fallback gateways.
  */
 object IpfsImageResolver {
     private val ipfsGateways = listOf(
-        "https://pump.mypinata.cloud/ipfs/",
         "https://ipfs.io/ipfs/",
+        "https://pump.mypinata.cloud/ipfs/",
         "https://dweb.link/ipfs/",
         "https://gateway.pinata.cloud/ipfs/"
     )
 
     fun normalizeUrl(rawUrl: String?): String {
         val url = rawUrl?.trim().orEmpty()
-        if (url.isEmpty()) return ""
+        if (url.isEmpty() || url.equals("missing.png", ignoreCase = true) || url.equals("null", ignoreCase = true)) {
+            return ""
+        }
 
         if (url.startsWith("ipfs://", ignoreCase = true)) {
             val cidPath = url.removePrefix("ipfs://").removePrefix("ipfs/").trimStart('/')
-            return "${ipfsGateways.first()}$cidPath"
+            return if (cidPath.isNotBlank()) "${ipfsGateways.first()}$cidPath" else ""
         }
 
         if (url.startsWith("ar://", ignoreCase = true)) {
             val tx = url.removePrefix("ar://").trimStart('/')
-            return "https://arweave.net/$tx"
+            return if (tx.isNotBlank()) "https://arweave.net/$tx" else ""
         }
 
         val ipfsMarker = "/ipfs/"
@@ -39,12 +41,14 @@ object IpfsImageResolver {
             return "https://${url.removePrefix("http://")}"
         }
 
-        return url
+        return if (url.startsWith("https://", ignoreCase = true)) url else ""
     }
 
     fun fallbackCandidates(rawUrl: String?): List<String> {
         val url = rawUrl?.trim().orEmpty()
-        if (url.isEmpty()) return emptyList()
+        if (url.isEmpty() || url.equals("missing.png", ignoreCase = true) || url.equals("null", ignoreCase = true)) {
+            return emptyList()
+        }
 
         val cidPath = extractCidPath(url)
         if (cidPath != null) {
@@ -57,7 +61,7 @@ object IpfsImageResolver {
 
     private fun extractCidPath(url: String): String? {
         if (url.startsWith("ipfs://", ignoreCase = true)) {
-            return url.removePrefix("ipfs://").removePrefix("ipfs/").trimStart('/')
+            return url.removePrefix("ipfs://").removePrefix("ipfs/").trimStart('/').takeIf { it.isNotEmpty() }
         }
         val marker = "/ipfs/"
         val idx = url.indexOf(marker, ignoreCase = true)

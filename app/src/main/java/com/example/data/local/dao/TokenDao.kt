@@ -34,14 +34,14 @@ interface TokenDao {
     @Query("SELECT * FROM tokens ORDER BY lastTradeAtMillis DESC LIMIT :limit")
     fun observeRecentTokens(limit: Int = 300): Flow<List<TokenEntity>>
 
-    @Query("SELECT * FROM tokens WHERE isMigrated = 0 AND bondingCurveProgress < 65.0 ORDER BY createdAtMillis DESC LIMIT :limit")
+    @Query("SELECT * FROM tokens WHERE isMigrated = 0 AND bondingCurveProgress < 65.0 AND name != '' AND symbol != '' ORDER BY createdAtMillis DESC LIMIT :limit")
     fun observeNewPairs(limit: Int = 150): Flow<List<TokenEntity>>
 
-    @Query("SELECT * FROM tokens WHERE isMigrated = 0 AND bondingCurveProgress >= 65.0 ORDER BY bondingCurveProgress DESC, lastTradeAtMillis DESC LIMIT :limit")
+    @Query("SELECT * FROM tokens WHERE isMigrated = 0 AND bondingCurveProgress >= 65.0 AND name != '' AND symbol != '' ORDER BY bondingCurveProgress DESC, lastTradeAtMillis DESC LIMIT :limit")
     fun observeAlmostBonded(limit: Int = 150): Flow<List<TokenEntity>>
 
-    @Query("SELECT * FROM tokens WHERE isMigrated = 1 ORDER BY marketCapUsd DESC, lastTradeAtMillis DESC LIMIT :limit")
-    fun observeMigrated(limit: Int = 150): Flow<List<TokenEntity>>
+    @Query("SELECT * FROM tokens WHERE isMigrated = 1 AND name != '' AND symbol != '' ORDER BY marketCapUsd DESC, lastTradeAtMillis DESC LIMIT :limit")
+    fun observeMigrated(limit: Int = 180): Flow<List<TokenEntity>>
 
     @Query(
         """
@@ -152,6 +152,12 @@ interface TokenDao {
 
     @Query("SELECT * FROM tokens WHERE imageUri = '' AND metadataUri != '' ORDER BY lastTradeAtMillis DESC LIMIT :limit")
     suspend fun getTokensMissingImage(limit: Int = 20): List<TokenEntity>
+
+    @Query("SELECT * FROM tokens WHERE imageUri = '' OR name = '' OR symbol = '' ORDER BY isMigrated DESC, lastTradeAtMillis DESC LIMIT :limit")
+    suspend fun getTokensNeedingEnrichment(limit: Int = 25): List<TokenEntity>
+
+    @Query("DELETE FROM tokens WHERE name = '' OR symbol = ''")
+    suspend fun deleteNamelessTokens()
 
     @Update
     suspend fun update(token: TokenEntity)

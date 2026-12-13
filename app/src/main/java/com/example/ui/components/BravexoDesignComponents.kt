@@ -200,8 +200,9 @@ fun GlassCard(
 }
 
 /**
- * Animated rotating dark-blue organic morphing Bravexo emblem drawn purely on Compose Canvas.
- * Used in TopBar, interactive Profile showcase, and Trade Clip watermark.
+ * Official bravexo.pl logo (exact 32x32 split X-arms, ascending cyan-teal gradient slash,
+ * and luminous apex spark orb at (26,6)) with smooth dark-blue glassmorphism aura and
+ * gentle animated orbital motion. Used in TopBar, Profile showcase, and Trade Clip watermark.
  */
 @Composable
 fun BravexoMorphingLogo(
@@ -211,10 +212,10 @@ fun BravexoMorphingLogo(
     accentColor: Color = BravexoIcePrimary,
     glowIntensity: Float = 1f
 ) {
-    val infinite = rememberInfiniteTransition(label = "bravexo_morph_logo")
+    val infinite = rememberInfiniteTransition(label = "bravexo_official_logo")
     val safeSpeed = speedMultiplier.coerceIn(0.25f, 3.0f)
-    val rotationDuration = (9000 / safeSpeed).toInt().coerceAtLeast(1800)
-    val morphDuration = (5200 / safeSpeed).toInt().coerceAtLeast(1200)
+    val rotationDuration = (9600 / safeSpeed).toInt().coerceAtLeast(1800)
+    val pulseDuration = (2600 / safeSpeed).toInt().coerceAtLeast(800)
 
     val angle by infinite.animateFloat(
         initialValue = 0f,
@@ -225,146 +226,119 @@ fun BravexoMorphingLogo(
         ),
         label = "logo_rotation"
     )
-    val morphPhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
+    val sparkPulse by infinite.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.20f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = morphDuration, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
+            animation = tween(durationMillis = pulseDuration, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
         ),
-        label = "logo_morph"
+        label = "spark_pulse"
     )
 
-    Canvas(modifier = modifier.size(size)) {
-        val cx = this.size.width / 2f
-        val cy = this.size.height / 2f
-        val baseR = minOf(cx, cy) * 0.70f
+    val brandBlue = Color(0xFF63AAEC)
+    val brandTeal = Color(0xFF6FD4D5)
+    val natureMist = Color(0xFFB2D9DF)
 
-        // Outer neon halo
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val minDim = minOf(w, h)
+        val scale = minDim / 32f
+
+        fun pt(vx: Float, vy: Float): Offset = Offset(
+            x = cx + (vx - 16f) * scale * 0.84f,
+            y = cy + (vy - 16f) * scale * 0.84f
+        )
+
+        // Subtle dark-blue neon radial aura behind the official emblem
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    accentColor.copy(alpha = 0.34f * glowIntensity),
-                    BravexoCobalt.copy(alpha = 0.16f * glowIntensity),
+                    accentColor.copy(alpha = (0.30f * glowIntensity).coerceIn(0f, 0.7f)),
+                    BravexoCobalt.copy(alpha = (0.16f * glowIntensity).coerceIn(0f, 0.45f)),
                     Color.Transparent
                 ),
                 center = Offset(cx, cy),
-                radius = minOf(cx, cy)
+                radius = minDim * 0.52f
             ),
-            radius = minOf(cx, cy),
+            radius = minDim * 0.52f,
             center = Offset(cx, cy)
         )
 
         rotate(degrees = angle, pivot = Offset(cx, cy)) {
-            val outerBlob = buildMorphPath(
-                cx = cx,
-                cy = cy,
-                radius = baseR,
-                phase = morphPhase,
-                lobeA = 3,
-                lobeB = 5,
-                ampA = 0.14f,
-                ampB = 0.07f
+            val s = scale * 0.84f
+
+            // 1. Official bravexo.pl split diagonal arms: (6,6)->(11.4,11.4) and (20.6,20.6)->(26,26)
+            drawLine(
+                color = BravexoTextPrimary,
+                start = pt(6f, 6f),
+                end = pt(11.4f, 11.4f),
+                strokeWidth = 3.9f * s,
+                cap = StrokeCap.Round
             )
-            // Deep dark-blue body fill
-            drawPath(
-                path = outerBlob,
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        BravexoMidnight,
-                        BravexoSapphire,
-                        BravexoCobalt,
-                        accentColor.copy(alpha = 0.85f),
-                        BravexoSapphire,
-                        BravexoMidnight
-                    ),
-                    center = Offset(cx, cy)
-                )
+            drawLine(
+                color = BravexoTextPrimary,
+                start = pt(20.6f, 20.6f),
+                end = pt(26f, 26f),
+                strokeWidth = 3.9f * s,
+                cap = StrokeCap.Round
             )
-            // Neon cyan edge rim
-            drawPath(
-                path = outerBlob,
+
+            // 2. Official bravexo.pl sweeping ascending gradient slash: (6,26)->(26,6)
+            drawLine(
                 brush = Brush.linearGradient(
-                    colors = listOf(
-                        BravexoIceLight,
-                        accentColor,
-                        BravexoCobalt,
-                        BravexoIceLight
+                    colorStops = arrayOf(
+                        0.00f to brandBlue,
+                        0.48f to brandTeal,
+                        0.82f to natureMist,
+                        1.00f to brandTeal
                     ),
-                    start = Offset(cx - baseR, cy - baseR),
-                    end = Offset(cx + baseR, cy + baseR)
+                    start = pt(5f, 27f),
+                    end = pt(27f, 5f)
                 ),
-                style = Stroke(width = (baseR * 0.11f).coerceAtLeast(1.8f))
+                start = pt(6f, 26f),
+                end = pt(26f, 6f),
+                strokeWidth = 4.1f * s,
+                cap = StrokeCap.Round
             )
 
-            // Counter-morphing inner crystalline ring
-            val innerBlob = buildMorphPath(
-                cx = cx,
-                cy = cy,
-                radius = baseR * 0.54f,
-                phase = -morphPhase * 1.4f,
-                lobeA = 4,
-                lobeB = 2,
-                ampA = 0.13f,
-                ampB = 0.08f
+            // 3. Official bravexo.pl luminous apex spark orb at (26,6)
+            val apex = pt(26f, 6f)
+            val haloRadius = 3.8f * s * sparkPulse
+            drawCircle(
+                color = brandTeal.copy(alpha = (0.26f * glowIntensity).coerceIn(0.1f, 0.6f)),
+                radius = haloRadius,
+                center = apex
             )
-            drawPath(
-                path = innerBlob,
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        BravexoIceLight.copy(alpha = 0.65f),
-                        BravexoCobalt.copy(alpha = 0.45f),
-                        BravexoMidnight.copy(alpha = 0.90f)
-                    ),
-                    center = Offset(cx - baseR * 0.14f, cy - baseR * 0.14f),
-                    radius = baseR * 0.72f
-                )
+            drawCircle(
+                color = natureMist.copy(alpha = 0.50f),
+                radius = haloRadius,
+                center = apex,
+                style = Stroke(width = 0.55f * s)
             )
-            drawPath(
-                path = innerBlob,
-                color = BravexoIceLight.copy(alpha = 0.75f),
-                style = Stroke(width = (baseR * 0.06f).coerceAtLeast(1.1f))
-            )
-
-            // Bright specular core orb
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.85f),
-                        BravexoIceLight.copy(alpha = 0.55f),
-                        Color.Transparent
+                    colorStops = arrayOf(
+                        0.00f to Color.White.copy(alpha = 0.96f),
+                        0.46f to brandTeal.copy(alpha = 0.96f),
+                        1.00f to brandBlue.copy(alpha = 0.92f)
                     ),
-                    center = Offset(cx - baseR * 0.18f, cy - baseR * 0.18f),
-                    radius = baseR * 0.28f
+                    center = pt(25.4f, 5.3f),
+                    radius = 2.6f * s
                 ),
-                radius = baseR * 0.28f,
-                center = Offset(cx - baseR * 0.18f, cy - baseR * 0.18f)
+                radius = 2.0f * s,
+                center = apex
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.92f),
+                radius = 0.65f * s,
+                center = pt(25.35f, 5.35f)
             )
         }
     }
-}
-
-private fun buildMorphPath(
-    cx: Float,
-    cy: Float,
-    radius: Float,
-    phase: Float,
-    lobeA: Int,
-    lobeB: Int,
-    ampA: Float,
-    ampB: Float
-): Path {
-    val path = Path()
-    val segments = 72
-    for (i in 0..segments) {
-        val theta = (i.toFloat() / segments.toFloat()) * (2f * PI).toFloat()
-        val r = radius * (1f + ampA * sin(lobeA * theta + phase) + ampB * cos(lobeB * theta - phase * 0.8f))
-        val x = cx + r * cos(theta)
-        val y = cy + r * sin(theta)
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-    }
-    path.close()
-    return path
 }
 
 /**

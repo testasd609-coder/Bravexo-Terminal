@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+
+    <!-- Official bravexo.pl split diagonal arms -->
+    <path
+        android:pathData="M6,6 L11.4,11.4 M20.6,20.6 L26,26"
+        android:strokeWidth="3.9"
+        android:strokeColor="#F1F5F9"
+        android:strokeLineCap="round" />
+
+    <!-- Official bravexo.pl ascending gradient slash -->
+    <path
+        android:pathData="M6,26 L26,6"
+        android:strokeWidth="4.1"
+        android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="5"
+                android:startY="27"
+                android:endX="27"
+                android:endY="5">
+                <item android:offset="0.0" android:color="#63AAEC" />
+                <item android:offset="0.48" android:color="#6FD4D5" />
+                <item android:offset="0.82" android:color="#B2D9DF" />
+                <item android:offset="1.0" android:color="#6FD4D5" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Official bravexo.pl luminous apex halo ring at (26,6) -->
+    <path
+        android:pathData="M26,2.2 A3.8,3.8 0 1,0 26,9.8 A3.8,3.8 0 1,0 26,2.2 Z"
+        android:fillColor="#386FD4D5"
+        android:strokeWidth="0.55"
+        android:strokeColor="#73B2D9DF" />
+
+    <!-- Official bravexo.pl radial apex core orb at (26,6) -->
+    <path
+        android:pathData="M26,4.0 A2.0,2.0 0 1,0 26,8.0 A2.0,2.0 0 1,0 26,4.0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="25.4"
+                android:centerY="5.28"
+                android:gradientRadius="2.72">
+                <item android:offset="0.0" android:color="#F5FFFFFF" />
+                <item android:offset="0.46" android:color="#F56FD4D5" />
+                <item android:offset="1.0" android:color="#EB63AAEC" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Official bravexo.pl specular highlight dot -->
+    <path
+        android:pathData="M25.35,4.7 A0.65,0.65 0 1,0 25.35,6.0 A0.65,0.65 0 1,0 25.35,4.7 Z"
+        android:fillColor="#E6FFFFFF" />
+</vector>
